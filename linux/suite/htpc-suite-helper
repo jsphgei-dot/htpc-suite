@@ -18,11 +18,11 @@ CRED=/etc/htpc-suite/rom-share.cred
 FSTAB_MARK='#htpc-suite# '
 # While this file exists, run takes any command, for working on the suite on a PC whose owner chose that
 ANY_COMMAND=/etc/htpc-suite/any-command
-# The patched Azahar is installed when it is signed by this key (kept as azahar-htpc's AZAHAR_SIGNING_KEY secret), so
-# a new Azahar build needs no change here. Which release to install is in shared/suite/release-pins.
-# The one copy of the key that signs the patched Azahar and Sunshine builds, each under its own namespace. The suite
+# A patched program is installed when it is signed by this key (kept as each repo's signing key secret), so a new
+# build needs no change here. Which release to install is in shared/suite/release-pins.
+# The one copy of the key that signs the patched builds, each under its own namespace. The suite
 # reads it from here too, since only a root owned file can't be changed under it
-BUILD_SIGNER='azahar-htpc,cemu-htpc,melonds-htpc,sunshine-htpc ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILjHSNtZ8rGTQ+I+mkuDENRZZ52f9ruVXK7/UpTIEo0F'
+BUILD_SIGNER='azahar-htpc,cemu-htpc,melonds-htpc,sunshine-htpc,switchfin-htpc ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILjHSNtZ8rGTQ+I+mkuDENRZZ52f9ruVXK7/UpTIEo0F'
 
 owned() { grep -qxF "$1" "$OWNED" 2>/dev/null; }
 own() { owned "$1" || echo "$1" >> "$OWNED"; }
@@ -209,31 +209,43 @@ remove_decky() {
     disown_path "$folder/plugins/htpc-suite"
 }
 
-# Whether $1 carries a good signature $2 from the Azahar signing key
-azahar_signed() {
+# Whether $1 carries a good signature $2 from the suite's signing key for the program $3
+bundle_signed() {
     local signers
     signers=$(mktemp)
     printf '%s\n' "$BUILD_SIGNER" > "$signers"
-    ssh-keygen -Y verify -f "$signers" -I azahar-htpc -n azahar-htpc -s "$2" < "$1" >/dev/null 2>&1
+    ssh-keygen -Y verify -f "$signers" -I "$3-htpc" -n "$3-htpc" -s "$2" < "$1" >/dev/null 2>&1
     local ok=$?
     rm -f "$signers"
     return "$ok"
 }
 
-# Installs only a patched Azahar signed by the pinned key, from private copies so the files can't change after the check
-install_azahar_bundle() {
-    local work
+# Installs only a patched Azahar or Switchfin signed by the pinned key, from private copies so the files can't change
+# after the check. Switchfin's takes the place of Flathub's copy, which comes back if the install fails
+install_signed_bundle() {
+    local work name=${3:-azahar} stock=""
+    case "$name" in azahar|switchfin) ;; *) echo "not a patched program: $name" >&2; exit 2 ;; esac
     [ -f "${1:-}" ] && [ "${1##*.}" = flatpak ] && [ -f "${2:-}" ] && [ -e "$FLATPAK_CONF" ] ||
         { echo "not a signed bundle for the suite's installation" >&2; exit 2; }
     work=$(mktemp -d)
-    install -m 0600 "$1" "$work/azahar.flatpak"
-    install -m 0600 "$2" "$work/azahar.flatpak.sig"
-    if ! azahar_signed "$work/azahar.flatpak" "$work/azahar.flatpak.sig"; then
+    install -m 0600 "$1" "$work/$name.flatpak"
+    install -m 0600 "$2" "$work/$name.flatpak.sig"
+    if ! bundle_signed "$work/$name.flatpak" "$work/$name.flatpak.sig" "$name"; then
         rm -rf "$work"
-        echo "this Azahar bundle isn't signed by the suite's Azahar key, so it wasn't installed" >&2
+        echo "this $name bundle isn't signed by the suite's key, so it wasn't installed" >&2
         exit 1
     fi
-    flatpak install --installation=htpc-suite -y --noninteractive --reinstall --bundle "$work/azahar.flatpak" || { rm -rf "$work"; exit 1; }
+    # Left in place, Flathub's copy would keep its origin and the next update would bring it back
+    if [ "$name" = switchfin ] &&
+        [ "$(flatpak info --installation=htpc-suite --show-origin fun.dragonfly.switchfin stable 2>/dev/null)" = flathub ]; then
+        stock=fun.dragonfly.switchfin//stable
+        flatpak uninstall --installation=htpc-suite -y --noninteractive "$stock" || { rm -rf "$work"; exit 1; }
+    fi
+    if ! flatpak install --installation=htpc-suite -y --noninteractive --reinstall --bundle "$work/$name.flatpak"; then
+        rm -rf "$work"
+        [ -z "$stock" ] || flatpak install --installation=htpc-suite -y --noninteractive flathub "$stock"
+        exit 1
+    fi
     rm -rf "$work"
 }
 
@@ -631,8 +643,8 @@ case "${1:-}" in
         (remove_decky) || true
         ;;
     heal-share) heal_share ;;
-    # The patched Azahar the installer downloaded, only ever into the suite's own installation
-    flatpak-bundle) install_azahar_bundle "${2:-}" "${3:-}" ;;
+    # A patched program the installer downloaded, only ever into the suite's own installation
+    flatpak-bundle) install_signed_bundle "${2:-}" "${3:-}" "${4:-azahar}" ;;
     # The elevator runs these same actions for one user after one password, until it sits idle for a while
     serve) exec /usr/bin/python3 -I "$SHARE/elevator.py" "${PKEXEC_UID:-${SUDO_UID:-}}" ;;
     # Off by default. The owner turns it on for one PC to let tools run root commands through the elevator

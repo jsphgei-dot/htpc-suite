@@ -870,9 +870,9 @@ class UpstreamCheck(unittest.TestCase):
         self.check = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.check)
         self.latest = {"melonDS-emu/melonDS": "1.1", "cemu-project/Cemu": "v2.6", "VirtualDrivers/Virtual-Display-Driver": "26.12.3"}
-        self.latest |= {"libsdl-org/SDL": "release-3.4.22", "winfsp/winfsp": "v2.2"}
+        self.latest |= {"libsdl-org/SDL": "release-3.4.22", "winfsp/winfsp": "v2.2", "dragonflylee/switchfin": "1.0.1"}
         pinned = {"azahar": "2127.1.1-htpc9", "sunshine": "2026.9-htpc7", "melonds": "1.1-htpc1", "cemu": "2.6-htpc2"}
-        pinned |= {"sdl3": "3.4.22", "winfsp": "2.2", "virtual-screen": "26.12.3-htpc1"}
+        pinned |= {"sdl3": "3.4.22", "winfsp": "2.2", "virtual-screen": "26.12.3-htpc1", "switchfin": "1.0.1-htpc1"}
         self.ours = {repo: pinned[name] for name, (repo, _) in self.check.OURS.items()}
         self.state = "active"
         for name, value in (
@@ -1659,7 +1659,7 @@ class FlatpakOverrides(unittest.TestCase):
             for p in self.patched(tmp, run):
                 stack.enter_context(p)
             stack.enter_context(mock.patch.object(suite_core, "RELEASE_PINS", tmp / "pins"))
-            stack.enter_context(mock.patch.object(suite_core, "AZAHAR_INSTALLED", tmp / "azahar-release"))
+            stack.enter_context(mock.patch.object(suite_core, "SHARE", tmp))
             stack.enter_context(mock.patch.object(suite_core, "download", side_effect=lambda url, dest: fetched.append(url)))
             stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
             suite_core.elevate.side_effect = suite_core.SuiteError("not signed")
@@ -1670,6 +1670,78 @@ class FlatpakOverrides(unittest.TestCase):
             self.assertEqual(suite_core.elevate.call_args.args[0][0], "flatpak-bundle")
         self.assertEqual((tmp / "azahar-release").read_text(), "1.0-htpc1\n")
         self.assertTrue(all("/1.0-htpc1/azahar-htpc.flatpak" in url for url in fetched))
+
+    @unittest.skipIf(sys.platform == "win32", "The emulators are flatpaks only on Linux")
+    def test_the_patched_switchfin_takes_the_place_of_flathubs(self):
+        import suite_core
+
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        touch(tmp / "pins", "switchfin 1.0-htpc1\n")
+        app, origin = "fun.dragonfly.switchfin", ["flathub"]
+        fake, calls = self.fake({})
+        run = lambda cmd, **kw: mock.Mock(returncode=0, stdout=origin[0] + "\n") if cmd[1] == "info" else fake(cmd, **kw)  # noqa: E731
+        part = suite_core.BY_KEY["switchfin"]
+        with contextlib.ExitStack() as stack:
+            for p in self.patched(tmp, run):
+                stack.enter_context(p)
+            stack.enter_context(mock.patch.object(suite_core, "RELEASE_PINS", tmp / "pins"))
+            stack.enter_context(mock.patch.object(suite_core, "SHARE", tmp))
+            fetch = stack.enter_context(mock.patch.object(suite_core, "download"))
+            stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+            suite_core.Flatpak.enable(part, {})
+            self.assertEqual(suite_core.elevate.call_args.args[0][::3], ["flatpak-bundle", "switchfin"])
+            self.assertIn("/switchfin-htpc/releases/download/1.0-htpc1/switchfin-htpc.flatpak", fetch.call_args_list[0].args[0])
+            # Once ours is in place, nothing comes from Flathub again and the same release isn't fetched twice
+            origin[0] = "switchfin-origin"
+            calls.clear()
+            fetch.reset_mock()
+            suite_core.Flatpak.enable(part, {})
+            suite_core.Flatpak.update(part)
+            self.assertFalse([c for c in calls if c[1] == "install"])
+            fetch.assert_not_called()
+            # A newer pin replaces it, and so does Flathub's copy coming back
+            touch(tmp / "pins", "switchfin 1.0-htpc2\n")
+            suite_core.install_patched_programs()
+            self.assertEqual((tmp / "switchfin-release").read_text(), "1.0-htpc2\n")
+            origin[0] = "flathub"
+            fetch.reset_mock()
+            suite_core.install_patched_programs()
+            self.assertEqual(fetch.call_count, 2)
+        self.assertEqual(part.spec.target, app)
+
+    @unittest.skipUnless(sys.platform != "win32" and shutil.which("ssh-keygen"), "needs ssh-keygen")
+    def test_the_helper_swaps_flathubs_switchfin_only_for_a_signed_one(self):
+        text = (HERE.parents[1] / "linux/suite/htpc-suite-helper").read_text(encoding="utf-8")
+        code = "".join(re.search(rf"^{name}\(\) \{{.*?^\}}", text, re.M | re.S)[0] + "\n" for name in ("bundle_signed", "install_signed_bundle"))
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        bundle = tmp / "b.flatpak"
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(tmp / "key")], check=True)
+        bundle.write_bytes(b"bundle")
+        signer = "azahar-htpc,switchfin-htpc " + " ".join((tmp / "key.pub").read_text().split()[:2])
+
+        def install(signed_as, origin="flathub", fails=0, name="switchfin"):
+            Path(f"{bundle}.sig").unlink(missing_ok=True)
+            subprocess.run(["ssh-keygen", "-q", "-Y", "sign", "-f", str(tmp / "key"), "-n", signed_as, str(bundle)], check=True)
+            fake = f"""flatpak() {{
+                case "$1 $*" in
+                    info*) echo {origin} ;;
+                    *--bundle*) echo bundle >> {tmp}/log; return {fails} ;;
+                    *) echo "$1" >> {tmp}/log ;;
+                esac
+            }}"""
+            (tmp / "log").write_text("")
+            script = f"set -euo pipefail\nFLATPAK_CONF={tmp}/key\nBUILD_SIGNER='{signer}'\n{fake}\n{code}\ninstall_signed_bundle {bundle} {bundle}.sig {name}"
+            out = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+            return out.returncode, (tmp / "log").read_text().split()
+
+        self.assertEqual(install("switchfin-htpc"), (0, ["uninstall", "bundle"]))
+        self.assertEqual(install("switchfin-htpc", origin="switchfin-origin"), (0, ["bundle"]))
+        self.assertEqual(install("switchfin-htpc", fails=1), (1, ["uninstall", "bundle", "install"]))
+        self.assertEqual(install("azahar-htpc"), (1, []))
+        self.assertEqual(install("azahar-htpc", name="azahar"), (0, ["bundle"]))
+        self.assertEqual(install("azahar-htpc", name="other")[0], 2)
 
     @unittest.skipIf(sys.platform == "win32", "The root helper is Linux only")
     def test_the_helper_waits_for_another_package_install(self):
@@ -4345,7 +4417,9 @@ class RiskyProcedures(unittest.TestCase):
     def test_the_helper_pins_what_it_installs_as_root(self):
         helper = (HERE.parents[1] / "linux/suite/htpc-suite-helper").read_text(encoding="utf-8")
         # Azahar is pinned by its signing key, and the release to install is a plain suite file
-        self.assertRegex(helper, r"(?m)^BUILD_SIGNER='azahar-htpc,cemu-htpc,melonds-htpc,sunshine-htpc ssh-ed25519 [A-Za-z0-9+/]{68}'$")
+        self.assertRegex(
+            helper, r"(?m)^BUILD_SIGNER='azahar-htpc,cemu-htpc,melonds-htpc,sunshine-htpc,switchfin-htpc ssh-ed25519 [A-Za-z0-9+/]{68}'$"
+        )
         pins = (HERE.parents[1] / "shared/suite/release-pins").read_text(encoding="utf-8")
         self.assertRegex(pins, r"(?m)^azahar \d+\.\d+(\.\d+)?(-[a-z]+\d+)?-htpc\d+$")
         self.assertRegex(pins, r"(?m)^sunshine \d+\.\d+\.\d+-htpc\d+$")
@@ -4510,7 +4584,7 @@ class RiskyProcedures(unittest.TestCase):
     @unittest.skipUnless(sys.platform != "win32" and shutil.which("ssh-keygen"), "needs ssh-keygen")
     def test_the_helper_installs_only_an_azahar_bundle_its_key_signed(self):
         helper = (HERE.parents[1] / "linux/suite/htpc-suite-helper").read_text(encoding="utf-8")
-        fn = re.search(r"^azahar_signed\(\) \{.*?^\}", helper, re.M | re.S)[0]
+        fn = re.search(r"^bundle_signed\(\) \{.*?^\}", helper, re.M | re.S)[0]
         with tempfile.TemporaryDirectory() as d:
             key, other, bundle = Path(d, "key"), Path(d, "other"), Path(d, "azahar.flatpak")
             for k in (key, other):
@@ -4520,7 +4594,7 @@ class RiskyProcedures(unittest.TestCase):
             signer = "azahar-htpc " + " ".join(Path(f"{key}.pub").read_text().split()[:2])
 
             def signed(signer_line, sig=f"{bundle}.sig"):
-                script = f'BUILD_SIGNER=\'{signer_line}\'\n{fn}\nazahar_signed "$1" "$2"'
+                script = f'BUILD_SIGNER=\'{signer_line}\'\n{fn}\nbundle_signed "$1" "$2" azahar'
                 return subprocess.run(["bash", "-c", script, "t", str(bundle), sig], capture_output=True).returncode == 0
 
             self.assertTrue(signed(signer))

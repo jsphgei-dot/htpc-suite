@@ -214,7 +214,7 @@ def main():
         "--save-profile", action="store_true", help="write this PC's parts, details and choices as the setup profile --provision uses"
     )
     parser.add_argument("--params-stdin", action="store_true", help="read details like the share's user name and password as JSON from stdin")
-    parser.add_argument("--patched-azahar", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--patched-programs", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--refresh-files", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--repoint-steam", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--steam-job", metavar="FILE", help=argparse.SUPPRESS)
@@ -245,8 +245,8 @@ def main():
         import suite_gui
 
         return suite_gui.pair_code_main()
-    if args.patched_azahar:
-        core.install_patched_azahar()
+    if args.patched_programs:
+        core.install_patched_programs()
         return 0
     if args.refresh_files:
         core.retire_vnc()

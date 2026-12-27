@@ -119,7 +119,7 @@ HTPC Suite installs only what a part you switch on needs, and nothing until you 
 | [melonDS](https://github.com/melonDS-emu/melonDS) | melonDS | Linux (Flatpak), Windows (a patched build, [melonds-htpc](https://github.com/jsphgei-dot/melonds-htpc)) |
 | [Cemu](https://github.com/cemu-project/Cemu) | Cemu | Linux (Flatpak), Windows (a patched build, [cemu-htpc](https://github.com/jsphgei-dot/cemu-htpc)) |
 | [Azahar](https://github.com/azahar-emu/azahar) | Azahar | Linux (Flatpak, then a patched build), Windows (winget) |
-| [Switchfin](https://github.com/dragonflylee/switchfin) | Switchfin | Linux, Windows |
+| [Switchfin](https://github.com/dragonflylee/switchfin) | Switchfin | Linux (Flatpak), Windows (a patched build on both, [switchfin-htpc](https://github.com/jsphgei-dot/switchfin-htpc)) |
 | [evdevhook2](https://github.com/v1993/evdevhook2) | Motion controls | Linux |
 | [SDL](https://github.com/libsdl-org/SDL) | Motion controls | Windows |
 | [WinFsp](https://winfsp.dev) | Game streaming cache | Windows |

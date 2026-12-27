@@ -300,9 +300,9 @@ helper() {
     fi
 }
 
-# Puts the pinned patched Azahar in place of Flathub Azahar when the suite has Azahar installed
-install_azahar_release() {
-    if [ "$from_tray" = 1 ]; then "$BIN/htpc-suite" --patched-azahar; else suite --patched-azahar; fi
+# Puts the pinned patched builds in place of Flathub's for the programs the suite has installed
+install_patched_programs() {
+    if [ "$from_tray" = 1 ]; then "$BIN/htpc-suite" --patched-programs; else suite --patched-programs; fi
 }
 
 # Lets each add-on in the suite's add-ons folder bring in its files, and adds its Steam shortcuts to the suite's list
@@ -630,7 +630,7 @@ install_suite() {
     systemctl --user daemon-reload
     restart_changed_units "$units_before"
     helper refresh
-    install_azahar_release
+    install_patched_programs
     systemctl --user try-restart l3r3-quit.service
     echo "$new" > "$SHARE/.installed"
     # The tray app checks this checkout for suite updates

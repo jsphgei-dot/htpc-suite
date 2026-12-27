@@ -166,6 +166,12 @@ def flatpak_installed(app):
     return run("flatpak", "info", app).returncode == 0
 
 
+def patched_switchfin():
+    return (
+        run("flatpak", "info", "--installation=htpc-suite", "--show-origin", "fun.dragonfly.switchfin", "stable").stdout.strip() == "switchfin-origin"
+    )
+
+
 def share_unit():
     return run("systemd-escape", "--path", str(WHERE)).stdout.strip()
 
@@ -885,6 +891,7 @@ def drive_window():
         "install --installation=htpc-suite -y --noninteractive flathub fun.dragonfly.switchfin" in (HOME / ".flatpak-calls").read_text(),
         "Switchfin installs into the suite's own installation",
     )
+    check(patched_switchfin(), "the signed patched Switchfin takes the place of Flathub's")
     check(row.button.text() == "Installed" and not row.button.isEnabled(), "install button greys out once installed")
     check(row.trash.isVisibleTo(win), "trash icon appears once installed")
     check(win.rows["dolphin"].button.text() == "Installed", "programs installed from the installer show as installed")
@@ -899,7 +906,7 @@ def drive_window():
     check(row.button.text() == "Install" and row.button.isEnabled() and not row.trash.isVisibleTo(win), "install button comes back after uninstall")
     row.button.click()
     settle()
-    check(flatpak_installed("fun.dragonfly.switchfin"), "Switchfin installed again")
+    check(flatpak_installed("fun.dragonfly.switchfin") and patched_switchfin(), "the patched Switchfin installed again")
 
     # Switchfin's installs went through the root helper, and the elevator they started would answer without asking
     run("sudo", "pkill", "-f", "/usr/local/share/htpc-suite/elevator.py")
@@ -924,6 +931,7 @@ def phase_after_reboot():
     for key, want in EXPECTED.items():
         check(system_state(key) == want, f"{key} still {onoff(want)} after reboot")
     check(flatpak_installed("fun.dragonfly.switchfin") and flatpak_installed("org.DolphinEmu.dolphin-emu"), "programs still installed after reboot")
+    check(patched_switchfin(), "Switchfin is still the patched one after updates and a reboot")
     check(not unit_active("usb-wake.service"), "usb-wake did not run at boot")
     check(unit_active("tailscaled.service"), "Tailscale started with the PC")
     check(unit_state("rom-links.timer", user=True) == "enabled" and unit_active("rom-links.timer", user=True), "ROM link timer running after reboot")

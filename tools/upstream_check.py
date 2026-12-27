@@ -15,6 +15,7 @@ SUITE = f"{OWNER}/htpc-suite"
 UPSTREAM = {
     "melonds": ("melonDS-emu/melonDS", f"{OWNER}/melonds-htpc"),
     "cemu": ("cemu-project/Cemu", f"{OWNER}/cemu-htpc"),
+    "switchfin": ("dragonflylee/switchfin", f"{OWNER}/switchfin-htpc"),
     "virtual-screen": ("VirtualDrivers/Virtual-Display-Driver", ""),
     "sdl3": ("libsdl-org/SDL", ""),
     "winfsp": ("winfsp/winfsp", ""),
@@ -25,6 +26,7 @@ OURS = {
     "sunshine": (f"{OWNER}/sunshine-htpc", False),
     "melonds": (f"{OWNER}/melonds-htpc", False),
     "cemu": (f"{OWNER}/cemu-htpc", False),
+    "switchfin": (f"{OWNER}/switchfin-htpc", False),
     "virtual-screen": (f"{OWNER}/virtual-display-htpc", False),
 }
 # The daily jobs that have to stay on, since GitHub turns them off in a repo with no activity for 60 days

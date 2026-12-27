@@ -6,7 +6,7 @@ What the suite adds to Steam as non Steam games, so it shows up in Big Picture a
 
 | App | What it is | How it's wired |
 |---|---|---|
-| **Switchfin** | Jellyfin client built for controllers | Flatpak `fun.dragonfly.switchfin` |
+| **Switchfin** | Jellyfin client built for controllers | Flatpak `fun.dragonfly.switchfin`, then our [patched build](https://github.com/jsphgei-dot/switchfin-htpc) in its place. It fixes black dashes in videos and missing subtitles at a lower quality, remembers the quality, and adds languages for each show |
 
 ## Games
 

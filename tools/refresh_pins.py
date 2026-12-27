@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Moves shared/suite/release-pins to the newest signed patched Azahar, melonDS and Sunshine releases (alphas and release
+# Moves shared/suite/release-pins to the newest signed patched releases (alphas and release
 # candidates too, since each is checked by its signature). Run it when you want newer installs, then review and
 # commit the change
 import json
@@ -13,6 +13,7 @@ PATCHED = {
     "cemu": ("jsphgei-dot/cemu-htpc", ("cemu-htpc-windows-x64.zip.sig",)),
     "melonds": ("jsphgei-dot/melonds-htpc", ("melonds-htpc-windows-x64.zip.sig",)),
     "sunshine": ("jsphgei-dot/sunshine-htpc", ("sunshine-htpc.AppImage.sig",)),
+    "switchfin": ("jsphgei-dot/switchfin-htpc", ("switchfin-htpc.flatpak.sig", "switchfin-htpc-windows-x64.zip.sig")),
 }
 
 

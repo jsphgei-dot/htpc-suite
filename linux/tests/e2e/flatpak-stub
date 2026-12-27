@@ -2,8 +2,10 @@
 # Fake flatpak that records installs in a file so the e2e run needs no flathub download
 # The suite's own installation is system wide, so root and the user share one state file for it, like the real one
 user=$HOME/.flatpak-stub
-suite=/var/tmp/flatpak-stub-suite
+# Its own folder, since root can't write to a user's file straight in /var/tmp
+suite=/var/tmp/flatpak-stub/suite
 umask 000
+mkdir -p /var/tmp/flatpak-stub
 echo "$*" >> "$HOME/.flatpak-calls"
 state=$user
 scoped=""
@@ -12,12 +14,15 @@ for arg in "$@"; do
         --installation=htpc-suite) state=$suite; scoped=1 ;;
         --user|--system) scoped=1 ;;
     esac
-    app=$arg
+    case "$arg" in stable|master|--*) ;; *) app=${arg%%//*} ;; esac
 done
 # Without an installation flag, info and list look in every installation
 everywhere() { if [ -n "$scoped" ]; then cat "$state" 2>/dev/null; else cat "$user" "$suite" 2>/dev/null; fi; }
 case "$1" in
-    info) everywhere | grep -qxF "$app" ;;
+    info)
+        everywhere | grep -qxF "$app" || exit 1
+        # A program from a file has its own origin instead of Flathub
+        case " $* " in *" --show-origin "*) if grep -qxF "$app" "$state.files" 2>/dev/null; then echo "${app##*.}-origin"; else echo flathub; fi ;; esac ;;
     list) everywhere ;;
     remote-add|remote-ls|update) exit 0 ;;
     # Keeps each program's override flags and shows them back in flatpak's own key=value form
@@ -33,12 +38,18 @@ case "$1" in
             *" --reset "*) rm -f "$HOME/.flatpak-overrides/$app" ;;
             *) for arg in "$@"; do case "$arg" in --*=*) echo "$arg" >> "$HOME/.flatpak-overrides/$app" ;; esac; done ;;
         esac ;;
-    install) echo "$app" >> "$state" ;;
+    install)
+        # The signed bundle is a file, which the suite's root helper names after the program
+        file=""
+        case "$app" in */switchfin.flatpak) app=fun.dragonfly.switchfin file=1 ;; esac
+        grep -qxF "$app" "$state" 2>/dev/null || echo "$app" >> "$state"
+        if [ -n "$file" ]; then echo "$app" >> "$state.files"; fi ;;
     uninstall)
-        case " $* " in *" --all "*) rm -f "$state"; exit 0 ;; esac
+        case " $* " in *" --all "*) rm -f "$state" "$state.files"; exit 0 ;; esac
         grep -qxF "$app" "$state" 2>/dev/null || exit 1
         grep -vxF "$app" "$state" > "$state.new"
         cat "$state.new" > "$state"
-        rm -f "$state.new" ;;
+        rm -f "$state.new"
+        if [ -e "$state.files" ]; then sed -i "/^$app\$/d" "$state.files"; fi ;;
     *) exit 1 ;;
 esac

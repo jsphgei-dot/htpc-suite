@@ -407,10 +407,16 @@ COMPONENTS = [
         "Jellyfin client built for controllers",
         "Programs",
         Spec("flatpak", "fun.dragonfly.switchfin"),
-        # The suite's own copy of the program. Switchfin has no portable mode and always keeps its settings in
+        # The patched build (switchfin-htpc). Switchfin has no portable mode and always keeps its settings in
         # %LOCALAPPDATA%\Switchfin, so that one folder is the one thing it can't keep apart (TODO.md)
         own_copy(
-            "switchfin", "dragonflylee/switchfin", r"Switchfin-windows-x64\.zip", (), exe="Switchfin.exe", legacy_winget="dragonflylee.switchfin"
+            "switchfin",
+            "jsphgei-dot/switchfin-htpc",
+            "switchfin-htpc-windows-x64.zip",
+            (),
+            exe="Switchfin.exe",
+            legacy_winget="dragonflylee.switchfin",
+            source="pinned",
         ),
         note="Its settings stay in %LOCALAPPDATA%\\Switchfin" if WINDOWS else "",
     ),
@@ -1409,37 +1415,59 @@ def release_legacy(c):
 
 
 AZAHAR_APP = "org.azahar_emu.Azahar"
-AZAHAR_RELEASES = "https://github.com/jsphgei-dot/azahar-htpc/releases/download"
-AZAHAR_INSTALLED = SHARE / "azahar-release"
 
 
-# Installs the pinned patched Azahar next to the suite's Flathub copy. The root helper checks its signature
-def install_patched_azahar():
-    if WINDOWS or AZAHAR_APP not in installed_flatpaks(SUITE_FLATPAK):
+# The programs the suite puts its own patched build of in its Flatpak installation: the app, the branch the build uses and
+# where its release is noted. Azahar's sits beside Flathub's copy, and one on Flathub's own branch takes that copy's place
+PATCHED_FLATPAKS = {
+    "azahar": (AZAHAR_APP, "master", "azahar-release"),
+    "switchfin": ("fun.dragonfly.switchfin", "stable", "switchfin-release"),
+}
+
+
+# Whether the patched build is installed, which comes from a file and not from Flathub
+def patched_flatpak(key):
+    app, branch, _ = PATCHED_FLATPAKS[key]
+    out = run(["flatpak", "info", SUITE_FLATPAK, "--show-origin", app, branch])
+    return out.returncode == 0 and out.stdout.strip() not in ("", "flathub")
+
+
+# Whether the patched build has taken the place of Flathub's copy, so there is nothing to install or update from Flathub
+def replaced_flatpak(key):
+    return key in PATCHED_FLATPAKS and PATCHED_FLATPAKS[key][1] == "stable" and patched_flatpak(key)
+
+
+# Installs the pinned patched build of a program the suite has from Flathub. The root helper checks its signature
+def install_patched(key):
+    if WINDOWS or PATCHED_FLATPAKS[key][0] not in installed_flatpaks(SUITE_FLATPAK):
         return
-    tag = release_pin("azahar")
-    patched = run(["flatpak", "info", SUITE_FLATPAK, AZAHAR_APP, "master"]).returncode == 0
-    if not tag or patched and _read_text(AZAHAR_INSTALLED).strip() == tag:
+    name, tag, noted = BY_KEY[key].name, release_pin(key), SHARE / PATCHED_FLATPAKS[key][2]
+    if not tag or patched_flatpak(key) and _read_text(noted).strip() == tag:
         return
-    print(f"Installing patched Azahar {tag}")
+    print(f"Installing patched {name} {tag}")
     with tempfile.TemporaryDirectory() as tmp:
-        bundle = Path(tmp) / "azahar-htpc.flatpak"
+        bundle = Path(tmp) / f"{key}-htpc.flatpak"
         try:
             for path in (bundle, bundle.with_name(bundle.name + ".sig")):
-                download(f"{AZAHAR_RELEASES}/{tag}/{path.name}", path)
+                download(f"https://github.com/jsphgei-dot/{key}-htpc/releases/download/{tag}/{path.name}", path)
             with flatpak_turn():
-                elevate(["flatpak-bundle", str(bundle), f"{bundle}.sig"])
+                elevate(["flatpak-bundle", str(bundle), f"{bundle}.sig", key])
         except (SuiteError, OSError) as e:
-            print(f"Couldn't install the patched Azahar, so Azahar stays as it is: {e}")
+            print(f"Couldn't install the patched {name}, so {name} stays as it is: {e}")
             return
-    AZAHAR_INSTALLED.write_text(tag + "\n", encoding="utf-8")
+    noted.write_text(tag + "\n", encoding="utf-8")
+
+
+def install_patched_programs():
+    for key in PATCHED_FLATPAKS:
+        install_patched(key)
 
 
 # The release of the patched Azahar on this PC, such as 2127.1.1-htpc8, or "" without one
 def azahar_release():
     if WINDOWS:
         return Release.installed(next(c for c in COMPONENTS if c.key == "azahar"))
-    return _read_text(AZAHAR_INSTALLED).strip()
+    return _read_text(SHARE / PATCHED_FLATPAKS["azahar"][2]).strip()
 
 
 FLATPAK_LOCK = SHARE / "flatpak.lock"
@@ -1518,13 +1546,14 @@ class Flatpak(Package):
     @classmethod
     def enable(cls, c, params):
         s = c.spec
-        cls.install(s.target, c.name, SUITE_FLATPAK)
+        if not replaced_flatpak(c.key):
+            cls.install(s.target, c.name, SUITE_FLATPAK)
         write_access(s)
         release_legacy(c)
         if s.target == "org.libretro.RetroArch":
             emulation_files()
-        if s.target == AZAHAR_APP:
-            install_patched_azahar()
+        if c.key in PATCHED_FLATPAKS:
+            install_patched(c.key)
 
     # An installed program counts as behind while it has an update, its access settings changed or it is still an older
     # suite's copy
@@ -1546,6 +1575,8 @@ class Flatpak(Package):
             return
         if c.spec.target in flatpak_updates():
             change_suite_flatpak("update", c.spec.target, f"updating {c.name}")
+        if c.key in PATCHED_FLATPAKS:
+            install_patched(c.key)
         write_access(c.spec)
 
     @staticmethod
@@ -3705,7 +3736,7 @@ def release_pin(name):
 # sign under their own namespace, so a signature for one can't pass for the other. Windows has no root helper, so its
 # copy is here, and a unit test keeps it the same as the helper's
 WINDOWS_BUILD_SIGNER = (
-    "azahar-htpc,cemu-htpc,melonds-htpc,sunshine-htpc ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILjHSNtZ8rGTQ+I+mkuDENRZZ52f9ruVXK7/UpTIEo0F"
+    "azahar-htpc,cemu-htpc,melonds-htpc,sunshine-htpc,switchfin-htpc ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILjHSNtZ8rGTQ+I+mkuDENRZZ52f9ruVXK7/UpTIEo0F"
 )
 
 

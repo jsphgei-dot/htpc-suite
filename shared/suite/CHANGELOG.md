@@ -8,6 +8,7 @@ In testing on the `nightly` branch. The date and commit are added when it's rele
 
 ### New
 
+* **Languages for each show in Switchfin.** **Languages** on a show's page sets its default audio and subtitle language. The audio and subtitles you choose while watching carry over to the show's next episodes and leave those defaults alone. Turn that off with **Keep for next episodes** in the player's settings.
 * **Sync progress and reminders.** Turn on **Show sync notifications** under save sync to see save sync and game downloads as notifications, with how much is done, the speed and the time left, and **Pause downloads**. The suite also reminds you after startup, and then daily, about games whose saves aren't on the shared folder yet, says over a game when its newest save may be missing, and tells you when the shared folder is away and when everything is synced again. **Show sync status** lists the games that aren't synced. On Linux, shutdown and sleep wait a few seconds while a save copies. On Windows the notifications show only as a job starts and ends.
 * **Saves go to the shared folder first.** Save sync now goes ahead of game copies on the shared folder, and a game you just started copies ahead of the games chosen in **Choose games to keep**. Between two copies of the same kind, the newest goes first. A copy that has to wait keeps going slowly and speeds up again as soon as the other one ends, so a game copy no longer holds a save back for minutes after you close the game.
 * **A starting game goes first on the shared folder.** For its first minute, a game you start slows the copies already running, so it doesn't wait behind the copy of the game you played before.
@@ -34,6 +35,9 @@ In testing on the `nightly` branch. The date and commit are added when it's rele
 ### Fixed
 
 * **Games fill the TV on Windows.** An emulator's own full screen option sometimes did nothing until Steam was restarted, which left the game in a window. HTPC Suite now puts the game in full screen itself if it's still in a window about 5 seconds after it opens.
+* **No black dashes in Switchfin videos.** On some PCs, such as ones with 10th generation Intel graphics, changing the video quality could leave rows of black and colored dashes in the picture until Switchfin was restarted. The suite now installs its own patched Switchfin in place of the original, and your sign in and settings stay.
+* **Subtitles show at every quality in Switchfin.** They were missing when the Jellyfin server converted the video, such as at 3 Mbps. The server now draws them into the picture, which needs Jellyfin 10.10 or later. Older servers send them separately.
+* **Switchfin remembers the video quality.** The quality you choose in the player stays after you close Switchfin. It went back to Auto before.
 * **No menu bar on the phone in DS games.** On Linux, melonDS's bottom screen window no longer shows a dark bar above the game on the phone or the laptop screen, so the picture fills it from top to bottom.
 * **Updates no longer fail on a PC with fingerprint sign in.** When sudo asked for a fingerprint before the password, the update stopped at **Refreshing the parts that are turned on** with "the password prompt for system changes was canceled or failed", even though the password was right.
 * **Copies no longer stay slow on Windows.** If one copy from the shared folder ended just as another checked on it, the other could keep going at a crawl for hours, and save sync could end with an error.
