@@ -1902,6 +1902,28 @@ class FlatpakOverrides(unittest.TestCase):
         self.assertIn("XDG_CONFIG_HOME", argv[6])
         self.assertEqual(argv[7:], ["sh", "azahar-launcher", "game.3ds"])
 
+    # Qt takes the style sheet, which leaves no menu bar over the bottom screen (BUG-79)
+    @unittest.skipIf(sys.platform == "win32", "htpc-emu is Linux only")
+    def test_melonds_starts_with_no_menu_bar(self):
+        import suite_core
+
+        repo = Path(__file__).resolve().parents[3]
+        placed = {name: rel for name, rel, _ in suite_core.SETTINGS_FILES if name}
+        self.assertIn("max-height: 0px", (repo / "linux/emulators/melonDS.qss").read_text())
+        for app, styled in (("net.kuribo64.melonDS", True), ("net.kuribo64.melonDS", False), ("org.azahar_emu.Azahar", True)):
+            tmp = Path(tempfile.mkdtemp())
+            touch(tmp / "bin/flatpak", '#!/bin/sh\n[ "$1" = info ] && { echo command=emulator; exit 0; }\nfor a in "$@"; do echo "$a"; done\n')
+            (tmp / "bin/flatpak").chmod(0o755)
+            touch(tmp / f".local/share/htpc-suite/flatpak-access/{app}", "--socket=x11\n")
+            (tmp / f".var/app/{app}/htpc/config").mkdir(parents=True)
+            style = tmp / placed["melonDS.qss"]
+            if styled:
+                touch(style, "")
+            env = {"HOME": str(tmp), "PATH": f"{tmp}/bin:/usr/bin:/bin"}
+            argv = subprocess.run(["bash", str(repo / "linux/bin/htpc-emu"), app, "a game.nds", "-f"], capture_output=True, text=True, env=env)
+            wanted = ["-stylesheet", str(style)] if styled and "melonDS" in app else []
+            self.assertEqual(argv.stdout.splitlines()[-3 - len(wanted) :], ["emulator", "a game.nds", "-f", *wanted])
+
     def test_a_shortcut_for_the_suites_copy_falls_back_to_the_owners(self):
         import steam_games
 

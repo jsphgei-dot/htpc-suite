@@ -297,6 +297,8 @@ SETTINGS_FILES = (
     ("htpc-sideways-2.ini", f"{DOLPHIN_PROFILE}/Profiles/Wiimote/htpc-sideways-2.ini", 0o644),
     ("RK5.ini", f"{DOLPHIN_GAMES}/RK5.ini", 0o644),
     ("melonDS.toml", f"{PROFILE.format('net.kuribo64.melonDS')}/melonDS/melonDS.toml", 0o644),
+    # Takes the menu bar off every melonDS window. htpc-emu passes it to melonDS
+    ("melonDS.qss", f"{PROFILE.format('net.kuribo64.melonDS')}/melonDS/melonDS.qss", 0o644),
     ("PCSX2.ini", f"{PROFILE.format('net.pcsx2.PCSX2')}/PCSX2/inis/PCSX2.ini", 0o600),
     ("qt-config.ini", f"{PROFILE.format('org.azahar_emu.Azahar')}/azahar-emu/qt-config.ini", 0o644),
     ("settings.xml", f"{CEMU_PROFILE}/settings.xml", 0o644),
@@ -342,6 +344,7 @@ SETTINGS_EMULATOR = {
     "htpc-sideways-2.ini": "dolphin-emu",
     "RK5.ini": "dolphin-emu",
     "melonDS.toml": "melonds",
+    "melonDS.qss": "melonds",
     "PCSX2.ini": "pcsx2",
     "qt-config.ini": "azahar",
     "settings.xml": "cemu",

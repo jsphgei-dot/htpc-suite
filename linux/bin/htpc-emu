@@ -88,6 +88,9 @@ for arg in "$@"; do
         app=$arg
     fi
 done
+# melonDS hides its menu bar only in a window it makes full screen itself, and KWin does that for the bottom screen window
+style="$HOME/.var/app/$app/htpc/config/melonDS/melonDS.qss"
+[ "$app" = net.kuribo64.melonDS ] && [ -f "$style" ] && after+=(-stylesheet "$style")
 access="$HOME/.local/share/htpc-suite/flatpak-access/$app"
 # Flatpak can pick a branch only the owner's copy has, so the branch is always named. The patched Azahar is master
 branch=$(flatpak list --installation=htpc-suite --app --columns=application,branch 2>/dev/null |
