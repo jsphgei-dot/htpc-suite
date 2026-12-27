@@ -11,6 +11,8 @@ MONITORINFOF_PRIMARY = 1
 GWL_STYLE = -16
 WS_CAPTION = 0x00C00000
 WS_THICKFRAME = 0x00040000
+WS_MAXIMIZE = 0x01000000
+GW_OWNER = 4
 SWP_NOZORDER = 0x0004
 SWP_FRAMECHANGED = 0x0020
 SWP_SHOWWINDOW = 0x0040
@@ -132,6 +134,8 @@ MonitorEnumProc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HMONITOR, wintypes.
 WindowEnumProc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 user32.GetWindowLongW.restype = ctypes.c_long
 user32.SetWindowLongW.restype = ctypes.c_long
+user32.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
+user32.GetWindow.restype = wintypes.HWND
 kernel32.OpenProcess.restype = wintypes.HANDLE
 kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
 kernel32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
@@ -302,7 +306,7 @@ def cover(hwnd, rect):
     style = user32.GetWindowLongW(hwnd, GWL_STYLE)
     flags = SWP_NOZORDER | SWP_SHOWWINDOW
     if style & (WS_CAPTION | WS_THICKFRAME):
-        user32.SetWindowLongW(hwnd, GWL_STYLE, style & ~(WS_CAPTION | WS_THICKFRAME))
+        user32.SetWindowLongW(hwnd, GWL_STYLE, style & ~(WS_CAPTION | WS_THICKFRAME | WS_MAXIMIZE))
         flags |= SWP_FRAMECHANGED
     left, top, width, height = rect
     user32.SetWindowPos(hwnd, None, left, top, width, height, flags)
@@ -364,6 +368,15 @@ def move(hwnd, rect):
 # Whether a window has a title bar, which fullscreen windows drop
 def framed(hwnd):
     return bool(user32.GetWindowLongW(hwnd, GWL_STYLE) & WS_CAPTION)
+
+
+# Whether a window can hold a game: it has a resizable frame and belongs to no other window, which leaves out dialogs
+def resizable(hwnd):
+    return bool(user32.GetWindowLongW(hwnd, GWL_STYLE) & WS_THICKFRAME and not user32.GetWindow(hwnd, GW_OWNER))
+
+
+def minimized(hwnd):
+    return bool(user32.IsIconic(hwnd))
 
 
 # A minimized window sits far off screen and a maximized one a few pixels past it, both on purpose

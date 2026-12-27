@@ -5561,6 +5561,8 @@ class GameWindows(unittest.TestCase):
             mock.patch.object(play.screens, "windows", return_value=[(1, "melonDS"), (2, "dialog"), (3, "[w2] bottom")]),
             mock.patch.object(play.screens, "window_rect", side_effect=lambda h: rects[h]),
             mock.patch.object(play.screens, "minimized_or_maximized", return_value=False),
+            mock.patch.object(play.screens, "minimized", create=True, return_value=False),
+            mock.patch.object(play.screens, "resizable", create=True, return_value=False),
             mock.patch.object(play.screens, "framed", return_value=True),
             mock.patch.object(play.screens, "cover", side_effect=place("cover")),
             mock.patch.object(play.screens, "move", side_effect=place("move")),
@@ -5568,6 +5570,64 @@ class GameWindows(unittest.TestCase):
         ):
             play.settle({7}, lambda t: t.startswith("[w2]"), (0, 0, 1360, 768), threading.Event())
         self.assertEqual(moves, [("cover", 1, (0, 0, 1360, 768))])
+
+    # Runs settle() over made up windows: hwnd to [title, rect, resizable, maximized], with an emulator that may act on its own
+    def settle_over(self, wins, bar=0, act=lambda check, wins: None):
+        import itertools
+        import threading
+
+        import play
+
+        covers, notes, checks = [], [], itertools.count()
+
+        def cover(hwnd, rect):
+            covers.append((hwnd, rect))
+            wins[hwnd][1:] = [rect, False, False]
+
+        with (
+            mock.patch.object(play.screens, "windows", side_effect=lambda pids: [(h, w[0]) for h, w in wins.items()]),
+            mock.patch.object(play.screens, "window_rect", side_effect=lambda h: wins[h][1]),
+            mock.patch.object(play.screens, "resizable", create=True, side_effect=lambda h: wins[h][2]),
+            mock.patch.object(play.screens, "framed", side_effect=lambda h: wins[h][2]),
+            mock.patch.object(play.screens, "minimized", create=True, return_value=False),
+            mock.patch.object(play.screens, "minimized_or_maximized", side_effect=lambda h: wins[h][3]),
+            mock.patch.object(play.screens, "scale", return_value=1.5),
+            mock.patch.object(play.screens, "cover", side_effect=cover),
+            mock.patch.object(play.screens, "move"),
+            mock.patch.object(play.time, "sleep", side_effect=lambda s: act(next(checks), wins)),
+        ):
+            play.settle({7}, lambda t: t.startswith("[w2]"), (0, 0, 1920, 1080), threading.Event(), 120, bar, notes.append)
+        return covers, notes
+
+    def test_a_game_left_in_a_window_is_put_in_full_screen(self):
+        screen, small = (0, 0, 1920, 1080), (100, 100, 800, 600)
+        # The game's window, not a dialog, a smaller window or the bottom screen
+        wins = {1: ["PCSX2", (0, 0, 300, 200), True, False], 2: ["Game", small, True, False], 3: ["Error", (0, 0, 900, 900), False, False]}
+        wins[4] = ["[w2] bottom", (1920, 0, 1500, 900), True, False]
+        covers, notes = self.settle_over(wins)
+        self.assertEqual(covers, [(2, screen)])
+        self.assertIn("still in a window", notes[0])
+        # Dolphin once came up maximized with its title bar (BUG-59)
+        self.assertEqual(self.settle_over({1: ["Dolphin", (-8, -8, 1936, 1048), True, True]})[0], [(1, screen)])
+        # melonDS keeps its menu bar in a window it didn't make full screen, so the bar goes above the top edge
+        self.assertEqual(self.settle_over({1: ["melonDS", small, True, False]}, bar=25)[0], [(1, (0, -38, 1920, 1118))])
+
+    def test_a_game_that_goes_full_screen_itself_is_left_alone(self):
+        screen, small = (0, 0, 1920, 1080), (100, 100, 800, 600)
+
+        def own(check, wins):
+            if check == 6:
+                wins[1][1:] = [screen, False, False]
+
+        self.assertEqual(self.settle_over({1: ["Game", small, True, False]}, act=own), ([], []))
+        # Its list of games behind it stays a window
+        self.assertEqual(self.settle_over({1: ["Game", screen, False, False], 2: ["Dolphin", small, True, False]})[0], [])
+
+        # One that keeps going back to a window is only put back a few times
+        def undo(check, wins):
+            wins[1][1:] = [small, True, False]
+
+        self.assertEqual(len(self.settle_over({1: ["Game", small, True, False]}, act=undo)[0]), 3)
 
     def test_leaving_steam_brings_the_emulator_back_but_steam_and_the_emulator_keep_the_focus(self):
         import threading

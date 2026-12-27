@@ -33,6 +33,7 @@ In testing on the `nightly` branch. The date and commit are added when it's rele
 
 ### Fixed
 
+* **Games fill the TV on Windows.** An emulator's own full screen option sometimes did nothing until Steam was restarted, which left the game in a window. HTPC Suite now puts the game in full screen itself if it's still in a window about 5 seconds after it opens.
 * **No menu bar on the phone in DS games.** On Linux, melonDS's bottom screen window no longer shows a dark bar above the game on the phone or the laptop screen, so the picture fills it from top to bottom.
 * **Updates no longer fail on a PC with fingerprint sign in.** When sudo asked for a fingerprint before the password, the update stopped at **Refreshing the parts that are turned on** with "the password prompt for system changes was canceled or failed", even though the password was right.
 * **Copies no longer stay slow on Windows.** If one copy from the shared folder ended just as another checked on it, the other could keep going at a crawl for hours, and save sync could end with an error.

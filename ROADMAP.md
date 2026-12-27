@@ -1,6 +1,6 @@
 # HTPC Suite Roadmap
 
-Updated 22 December 2026
+Updated 27 December 2026
 
 These are current plans, not promises. Items may change, move or be dropped, and nothing here has a delivery date. For planned items, the technologies listed are the current design and may change.
 
@@ -54,6 +54,7 @@ These are current plans, not promises. Items may change, move or be dropped, and
 | Feature | Horizon | Platform | Adds | Replaces or changes |
 |---|---|---|---|---|
 | **Reliable sleep**<br>The lid always sleeps and wakes cleanly with the share in use. | Now | Linux | Tests for the NetworkManager script that unmounts the share before sleep<br>Handling for the streaming cache's FUSE mount at sleep | Checks the current fix on Bazzite as well as Fedora |
+| **Reliable full screen on Windows**<br>Games started from Steam always fill the TV. | Now | Windows | The suite's launcher checks that a game's window fills the TV, and puts it in full screen if it doesn't<br>A way back to full screen with only the controller | The emulators' own full screen options stop being the only way, and Steam no longer needs a restart when they fail |
 | **Online play**<br>Play 3DS, GameCube, Wii and retro games online. | Later (exploring) | Linux, Windows | An Azahar room server on the share PC<br>Dolphin and RetroArch netplay<br>One player name and room address set in every emulator | Needs automatic updates and matching emulator versions on every PC first |
 | **Screen stays on**<br>The TV doesn't dim during controller only use. | Shipped 4 Nov | Linux | KDE power settings that keep the display from dimming or turning off while plugged in | Nothing |
 | **Remote Play off**<br>Games always run on this PC. | Shipped 3 Nov | Linux, Windows | Steam's streaming setting switched off for each Steam account | Nothing |

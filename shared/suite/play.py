@@ -279,20 +279,46 @@ def placement(rect, screen, framed=True):
 # Keeps every emulator window on the main screen while the game settles, since games resize their windows as they load
 # The bottom screen window that place() puts on a second screen is skipped
 SETTLE_CHECKS = 20
+# An emulator's own full screen option sometimes does nothing on Windows. So like the KWin rules on Linux, a game still in
+# a window after FILL_AFTER checks is put over the whole screen, up to FILL_TRIES times if the emulator undoes it
+FILL_AFTER, FILL_TRIES = 10, 3
 
 
-def settle(pids, skip, screen, stop, wait=120):
+# The emulator's largest resizable window, or None when one of its windows already covers the screen
+def unfilled(found, screen, filled):
+    best = None
+    for hwnd in found:
+        rect = screens.window_rect(hwnd)
+        if rect in (screen, filled.get(hwnd)):
+            return None
+        if screens.resizable(hwnd) and (best is None or rect[2] * rect[3] > best[0]):
+            best = rect[2] * rect[3], hwnd
+    return best and best[1]
+
+
+def settle(pids, skip, screen, stop, wait=120, bar=0, note=None):
     end, steady, seen = time.monotonic() + wait, 0, False
+    filled, tries = {}, 0
     while not stop.is_set() and steady < SETTLE_CHECKS:
         moved = False
-        for hwnd, title in screens.windows(pids):
-            if (skip and skip(title)) or screens.minimized_or_maximized(hwnd):
+        found = [hwnd for hwnd, title in screens.windows(pids) if not (skip and skip(title)) and not screens.minimized(hwnd)]
+        seen = seen or bool(found)
+        for hwnd in found:
+            rect = screens.window_rect(hwnd)
+            if screens.minimized_or_maximized(hwnd) or rect == filled.get(hwnd):
                 continue
-            seen = True
-            where = placement(screens.window_rect(hwnd), screen, screens.framed(hwnd))
+            where = placement(rect, screen, screens.framed(hwnd))
             if where:
                 (screens.cover if where[0] == "cover" else screens.move)(hwnd, where[1])
                 moved = True
+        game = unfilled(found, screen, filled) if steady >= FILL_AFTER and tries < FILL_TRIES and not moved else None
+        if game:
+            above = round(bar * screens.scale(game)) if bar else 0
+            filled[game] = (screen[0], screen[1] - above, screen[2], screen[3] + above)
+            if note:
+                note(f"the game was still in a window at {screens.window_rect(game)}, so it's put in full screen")
+            screens.cover(game, filled[game])
+            tries, moved = tries + 1, True
         if not seen and time.monotonic() > end:
             return
         steady = steady + 1 if seen and not moved else 0
@@ -622,7 +648,9 @@ def play(exe, args, session, flags, files, match, virtual, panel=False):
             phone = threading.Thread(target=guarded, args=(phone_stream, session, exe, rect, stop, session), daemon=True)
             phone.start()
         if shown:
-            threading.Thread(target=settle, args=({proc.pid}, match if two else None, shown[0], stop), daemon=True).start()
+            menu = MENU_BAR.get(Path(exe).name.lower(), 0)
+            fit = ({proc.pid}, match if two else None, shown[0], stop, 120, menu, session.note)
+            threading.Thread(target=guarded, args=(settle, session, *fit), daemon=True).start()
         threading.Thread(target=take_focus, args=({proc.pid}, match if two else None, stop, session), daemon=True).start()
         threading.Thread(target=refocus, args=({proc.pid}, match if two else None, stop), daemon=True).start()
         threading.Thread(target=watch, args=(proc, session, stop), daemon=True).start()
