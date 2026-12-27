@@ -51,7 +51,7 @@ Platforms: **L** Linux, **W** Windows.
 | Xbox Game Bar off | `game-bar-off` | W | Xbox button goes to Steam | `docs/windows.md` |
 | Steam Remote Play off | `remote-play-off` | L W | Steam never streams a game from another PC | `docs/boot-to-couch.md` |
 | Set power state | `power-saving` | L W | A power state of the PC's own (its power profiles on Linux, its power plans or power modes on Windows) all the time, or one each while gaming (optionally Steam store games too), while watching (Switchfin, or an app marked media) and while idle, following what Steam runs. Any Steam app or shortcut can be marked game, media or neither | `docs/boot-to-couch.md` |
-| Screen stays on | `screen-on` | L W | TV doesn't dim or turn off while only the controller is used, plugged in (KDE on Linux, every power plan on Windows) | `docs/boot-to-couch.md` |
+| Screen stays on | `screen-on` | L W | TV doesn't dim or turn off while only the controller is used, plugged in (KDE on Linux, every power plan on Windows). On KDE it also doesn't lock when idle or after sleep | `docs/boot-to-couch.md` |
 | Automatic sign in | `autologin` | L W | Desktop sign in at startup (Plasma sign in screen, SDDM, LightDM; GDM untested). On Windows, local, Microsoft and domain accounts, with the password as an LSA secret | `docs/boot-to-couch.md` |
 | Developer Mode | `developer-mode` | W | Lets the suite make links without admin rights | `docs/windows.md` |
 | USB wake | `usb-wake` | L | USB devices wake the PC from sleep | `docs/boot-to-couch.md` |

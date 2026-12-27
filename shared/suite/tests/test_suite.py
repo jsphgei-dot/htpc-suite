@@ -5656,6 +5656,41 @@ class ScreenOn(unittest.TestCase):
             self.assertEqual(suite_core.KdeConfig.read(*values[0][:3]), "true")
             self.assertIsNone(suite_core.KdeConfig.read(*values[1][:3]))
 
+    def test_an_update_fills_in_the_lock_setting_once_where_the_suite_turned_the_part_on(self):
+        import suite_core
+
+        home = Path(tempfile.mkdtemp())
+        files = suite_core.SCREEN_ON_VALUES
+        old = tuple(v for v in files if v[0] == "powerdevilrc")
+        part, before = (suite_core.Component("screen-on", "T", "", "System", suite_core.Spec("kde-config", files=f)) for f in (files, old))
+        kind = suite_core.KdeConfig
+
+        def lock():
+            return [kind.read(*where) for *where, _ in files if where[0] == "kscreenlockerrc"]
+
+        def put(name, *value):
+            suite_core.run(["kwriteconfig6", "--file", "kscreenlockerrc", "--group", "Daemon", "--key", name, *value])
+
+        with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(home)}), mock.patch.object(suite_core, "LEDGER", home / "ledger.json"):
+            # The same screen settings chosen by hand don't turn the lock off
+            kind._write(before, old)
+            kind.refresh(part)
+            self.assertEqual(lock(), [None, None])
+            kind.enable(before, {})
+            put("Autolock", "true")
+            kind.refresh(part)
+            self.assertEqual(lock(), ["true", None])
+            put("Autolock", "--delete")
+            kind.refresh(part)
+            self.assertEqual(lock(), ["false", "false"])
+            self.assertTrue(kind.state(part))
+            # Turning the lock back on in System Settings removes the key, and the next update leaves it that way
+            put("Autolock", "--delete")
+            kind.refresh(part)
+            self.assertEqual(lock(), [None, "false"])
+            kind.disable(part)
+            self.assertEqual(lock(), [None, None])
+
 
 class ScreenOnWindows(unittest.TestCase):
     def run_part(self, times, act):

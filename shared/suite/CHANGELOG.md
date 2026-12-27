@@ -19,6 +19,7 @@ In testing on the `nightly` branch. The date and commit are added when it's rele
 
 ### Changed
 
+* **No lock screen on the TV.** On Linux with KDE, **Screen stays on** now also keeps the PC from locking when it's idle or wakes from sleep, since you can't type a password with a controller. An update adds this where you turned the part on in HTPC Suite. If the part now shows as off, turn it on once. Anyone at the PC can then use your account without a password. If you turn the lock back on in System Settings, updates leave it on.
 * **Shorter descriptions.** Each part in the HTPC Suite window and HTPC Settings now has at most two short sentences instead of a paragraph.
 * **One Update now for everything.** When updates are found, the HTPC Suite window shows one **Update now** button instead of one for programs and another for the suite. There, in the tray menu and in HTPC Settings, it checks once more and installs everything in one go: HTPC Suite, its add-ons and its programs.
 * **Sharper 3D games on NVIDIA cards.** On Windows with an NVIDIA card, Dolphin, PCSX2, melonDS and Azahar now draw games at twice the console's resolution, so they look much less blocky on a TV. A resolution you chose in an emulator stays.

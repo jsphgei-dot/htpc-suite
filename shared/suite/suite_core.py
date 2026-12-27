@@ -368,10 +368,17 @@ GAME_BAR_VALUES = (
         )
     ),
 )
-# Plasma power settings on mains power that keep the TV from dimming and going dark when no keyboard or mouse is touched
+# Plasma settings that keep the TV from dimming and going dark on mains power, and from locking when idle or after sleep,
+# since a controller counts as no activity and can't type the password
 SCREEN_ON_VALUES = (
     ("powerdevilrc", ("AC", "Display"), "DimDisplayWhenIdle", "false"),
     ("powerdevilrc", ("AC", "Display"), "TurnOffDisplayWhenIdle", "false"),
+    ("kscreenlockerrc", ("Daemon",), "Autolock", "false"),
+    ("kscreenlockerrc", ("Daemon",), "LockOnResume", "false"),
+)
+SCREEN_ON_RELOAD = (
+    ("systemctl", "--user", "restart", "plasma-powerdevil.service"),
+    ("busctl", "--user", "call", "org.freedesktop.ScreenSaver", "/ScreenSaver", "org.kde.screensaver", "configure"),
 )
 
 COMPONENTS = [
@@ -657,11 +664,11 @@ COMPONENTS = [
     Component(
         "screen-on",
         "Screen stays on",
-        "Keeps the TV on while you use only the controller",
+        "Keeps the TV on while you use only the controller" if WINDOWS else "Keeps the TV from turning off or locking",
         "System",
-        Spec("kde-config", files=SCREEN_ON_VALUES, reload=("systemctl", "--user", "restart", "plasma-powerdevil.service")),
+        Spec("kde-config", files=SCREEN_ON_VALUES, reload=SCREEN_ON_RELOAD),
         Spec("screen-timeout"),
-        note="Applies while the laptop is plugged in",
+        note="Applies while the laptop is plugged in" if WINDOWS else "Anyone at this PC can use your account",
     ),
     Component(
         "power-saving",
@@ -1218,6 +1225,9 @@ def refresh_user_files():
                 _copy(src, dest, mode)
         owned.update(str(dest) for _, dest, _ in files)
     _save_owned(owned)
+    for c in COMPONENTS:
+        if c.spec and c.spec.kind == "kde-config":
+            KdeConfig.refresh(c)
     # The Start menu entries and Steam shortcuts follow a part to its new place
     parts = [BY_KEY[key] for a in moved for key in a.parts if key in BY_KEY]
     parts = [c for c in parts if KINDS[c.spec.kind].state(c)]
@@ -4453,8 +4463,25 @@ class KdeConfig(Kind):
     def _write(cls, c, values):
         for file, groups, key, value in values:
             run(["kwriteconfig6", *cls._where(file, groups), "--key", key, *(["--delete"] if value is None else [value])])
-        if c.spec.reload:
-            run(list(c.spec.reload))
+        for command in c.spec.reload:
+            run(list(command))
+
+    # Fills in a setting a newer suite added to a part, once. Only where the suite itself turned the part on, since the same
+    # values set by hand don't ask for the rest, and never over a value someone chose
+    @classmethod
+    def refresh(cls, c):
+        recorded = read_json(LEDGER).get("kde-config", {}).get(c.key, {})
+        if not recorded or not shutil.which("kwriteconfig6"):
+            return
+        old, new = [], []
+        for file, groups, key, value in c.spec.files:
+            now = cls.read(file, groups, key)
+            if "\t".join((file, *groups, key)) in recorded:
+                old.append(now == value)
+            else:
+                new.append(now is None)
+        if new and all(old) and all(new):
+            cls.enable(c, {})
 
     @classmethod
     def enable(cls, c, params):
