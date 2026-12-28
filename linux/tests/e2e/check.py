@@ -416,7 +416,7 @@ def phase_install():
 
     out = installer()
     check(out.returncode == 0, "installer exits cleanly")
-    check("Installing the htpc suite" in out.stdout, "first run is treated as an install")
+    check("Installing HTPC Suite" in out.stdout, "first run is treated as an install")
     check(BIN.exists() and os.access(BIN, os.X_OK), "htpc-suite launcher installed")
     for cmd in ("htpc-rom-links", "htpc-steam-games", "htpc-game-list"):
         check(os.access(HOME / ".local/bin" / cmd, os.X_OK), f"{cmd} command installed")
@@ -961,7 +961,7 @@ def phase_update(old_app):
 
     out = installer()
     check(out.returncode == 0, "rerunning the installer exits cleanly")
-    check("Updating the htpc suite" in out.stdout, "rerun is treated as an update")
+    check("Updating HTPC Suite" in out.stdout, "rerun is treated as an update")
     check(app_py.read_bytes() == (SUITE_SRC / "htpc_suite.py").read_bytes(), "update refreshes the tray app")
     check(quit_py.read_bytes() == (SRC / "bin/l3r3-quit.py").read_bytes(), "update refreshes l3r3-quit")
     check(TV.read_text() == tv_script(), "update refreshes the switched on add-on")

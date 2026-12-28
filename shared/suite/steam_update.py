@@ -1,36 +1,38 @@
-# The update window HTPC Settings opens from Steam, so updates install from the couch with no mouse or desktop.
-# It runs the tray's one click update (htpc_suite.py --update-all) full screen, and follows the suite's own installer,
-# which runs on after it and restarts the tray. Without --confirmed, an update that would change a program installed
-# before HTPC Suite is skipped with a note, since its confirmation needs the desktop. It never holds the focus, so other
-# windows stay reachable. Its on screen buttons work with a controller, the keyboard or a mouse.
-# Tk, not Qt, since the update can upgrade PySide6, whose files a running Qt window would hold open
+# The full screen update window HTPC Settings opens, in the same look and worked with a controller, keyboard or mouse
+# It runs htpc_suite.py --update-all, follows the installer after it, and never takes the focus back
 import os
 import queue
+import re
 import subprocess
 import sys
+import textwrap
 import threading
 import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from suite_common import NO_WINDOW, PAST_SAFE_POINT, SHARE  # noqa: E402
+from suite_common import INSTALLER_STARTED, NO_WINDOW, PAST_SAFE_POINT, SHARE  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 LOG = SHARE / "steam-update.log"
 SUITE_LOG = SHARE / "suite-update.log"
 SUITE_RESULT = SHARE / "suite-update.result"
+# The same result after the restarted tray app has shown it, and the file that is there until the update's guard is done
+SUITE_SHOWN = SHARE / "suite-update.shown"
+SUITE_PLAN = SHARE / "suite-update-plan.json"
 # This window's request to stop. Only its own update is told the path, so the tray's updates can never see it
 CANCEL_FILE = SHARE / "suite-update.cancel"
-# What --update-all prints when it starts the suite's installer, which keeps going after it
-INSTALLING = "HTPC Suite restarts in a moment"
 CANCELLED = "Update canceled. Anything already updated stays updated."
-# The installer is done when it writes its result, or when its log has been quiet this long
-QUIET = 45
+UP_TO_DATE = "Everything is already up to date"
+UNKNOWN = "Couldn't tell how the update of HTPC Suite went. Open HTPC Suite on the desktop to check."
+# The version numbers stay in the installer's own log
+VERSIONS = "Updating HTPC Suite ("
+STEP = re.compile(r"^Updating .+ \((\d+) of (\d+)\)$")
 INSTALL_LIMIT = 15 * 60
 CLOSE_AFTER = 20
 # A failure stays up long enough to be read from the couch
 FAILED_CLOSE_AFTER = 5 * 60
-GOOD = ("Updates installed", "Everything is already up to date", "HTPC Suite updated", CANCELLED)
+GOOD = ("Updates installed", UP_TO_DATE, "HTPC Suite updated", CANCELLED)
 # Often enough that a controller press feels immediate
 POLL_MS = 40
 # XInput's button bits
@@ -54,8 +56,8 @@ TRIGGER_PULL = 128
 STICK_PUSH = 16000
 # The pad Steam Input makes on Linux repeats the real one, so reading both would count each press twice
 STEAM_VIRTUAL_PAD = (0x28DE, 0x11FF)
-# Segoe UI and Consolas are Windows fonts, and Tk falls back to its default for a family it can't find
-SANS, MONO = ("Segoe UI", "Consolas") if os.name == "nt" else ("Noto Sans", "Noto Sans Mono")
+# The colors and arrow the installer puts around its lines for a terminal
+TERMINAL_MARKS = re.compile(r"\x1b\[[0-9;]*m")
 
 # The on screen buttons in each phase. The first is highlighted, so a stray press never cancels or closes anything
 ACTIONS = {
@@ -65,16 +67,30 @@ ACTIONS = {
     "installing": (("hide", "Use the PC"), ("cancel", "Cancel update")),
     "retry": (("retry", "Try again"), ("close", "Close")),
     "done": (("close", "Close"),),
+    "updated": (("close", "Close"), ("news", "What's new")),
+    "news": (("close", "Close"),),
 }
 # Shown greyed out and skipped by the highlight, since the update is past its last safe place to stop
 LOCKED = {"installing": {"cancel"}}
 # What B and Esc do in each phase. An update is only ever moved aside, since closing it could stop it halfway
-BACK = {"working": "hide", "confirm": "keep", "stopping": "hide", "installing": "hide", "retry": "close", "done": "close"}
+BACK = {
+    "working": "hide",
+    "confirm": "keep",
+    "stopping": "hide",
+    "installing": "hide",
+    "retry": "close",
+    "done": "close",
+    "updated": "close",
+    "news": "close",
+}
+# What the footer says B does
+BACK_LABELS = {"hide": "Use the PC", "keep": "Back", "close": "Close"}
 HINTS = {
-    "working": "Left and right to choose, A to select, B to use the PC. The update keeps running.",
+    "working": "The update keeps running while you use the PC.",
     "confirm": "Canceling stops after the current step, so nothing is left half installed.",
-    "stopping": "Stopping after the current step. B to use the PC meanwhile.",
-    "installing": "The final install can't be stopped safely, so Cancel is off. B to use the PC meanwhile.",
+    "stopping": "The update stops after the current step. You can use the PC meanwhile.",
+    "installing": "The final install can't be stopped safely, so Cancel is off. You can use the PC meanwhile.",
+    "news": "Up and down to scroll.",
 }
 
 
@@ -91,19 +107,19 @@ def update_failed(text):
 def result_heading(text):
     if update_failed(text):
         return "Update failed"
+    if text == UP_TO_DATE:
+        return "You're up to date"
     return "Update canceled" if text.startswith(CANCELLED) else "Update finished"
 
 
-# The dots move on every look, so a long quiet step doesn't look frozen
+# The time moves every second, so a long quiet step doesn't look frozen
 def activity_text(seconds):
     whole = int(seconds)
-    dots = int(seconds * 2) % 4
-    return f"Working{'.' * dots}{' ' * (3 - dots)} {whole // 60}:{whole % 60:02d}"
+    return f"Working for {whole // 60}:{whole % 60:02d}"
 
 
-# Keeps the text readable and the buttons on screen from a small window up to a 4K TV
-def ui_scale(width, height):
-    return max(0.55, min(2.0, min(width / 1920, height / 1080)))
+def plain_line(text):
+    return TERMINAL_MARKS.sub("", text).strip().removeprefix("==> ")
 
 
 # Which on screen button is highlighted
@@ -225,18 +241,6 @@ class PadButtons:
         return bool(self.newly())
 
 
-# Asks Windows, since Tk can go on saying it has no focus after the window is minimized and restored
-def in_front(root):
-    try:
-        import ctypes
-
-        user32 = ctypes.windll.user32
-        user32.GetForegroundWindow.restype = ctypes.c_void_p
-        return (user32.GetForegroundWindow() or 0) == int(root.wm_frame(), 16)
-    except (AttributeError, OSError, ValueError):
-        return root.focus_displayof() is not None
-
-
 def write_log(text):
     try:
         with open(LOG, "a", encoding="utf-8") as f:
@@ -265,7 +269,7 @@ def summary(code, lines, result=None, cancelled=False):
     skipped = ", and some need the desktop (see above)" if any(l.startswith("Skipped") for l in lines) else ""
     # Each part suite_core.update installs prints "<name> updated"; with none, nothing changed
     if not any(l.endswith(" updated") for l in lines):
-        return "Everything is already up to date" + skipped.replace(", and some", ". Some updates")
+        return UP_TO_DATE + skipped.replace(", and some", ". Some updates")
     return "Updates installed" + skipped
 
 
@@ -273,7 +277,7 @@ def run_update(out):
     clear_cancel()
     cmd = [sys.executable, str(HERE / "htpc_suite.py"), "--update-all", *(a for a in sys.argv[1:] if a == "--confirmed")]
     # Unbuffered, or a piped child holds its lines back and the window can't show progress or the last safe point
-    env = {**os.environ, "HTPC_UPDATE_CANCEL": str(CANCEL_FILE), "PYTHONUNBUFFERED": "1"}
+    env = {**os.environ, "HTPC_UPDATE_CANCEL": str(CANCEL_FILE), "HTPC_UPDATE_STEPS": "1", "PYTHONUNBUFFERED": "1"}
     # Steam preloads its overlay into what a shortcut starts and the installer and tray app have no use for it
     env.pop("LD_PRELOAD", None)
     proc = subprocess.Popen(
@@ -289,13 +293,13 @@ def run_update(out):
     )
     lines = []
     for line in proc.stdout:
-        line = line.rstrip()
+        line = plain_line(line)
         if line:
             lines.append(line)
             out.put(("line", line))
     code = proc.wait()
     result = None
-    installing = any(INSTALLING in l for l in lines)
+    installing = any(INSTALLER_STARTED in l for l in lines)
     if installing:
         # The checkouts have moved on by now, so a second run would find nothing to do and wrongly say all is up to date
         out.put(("installer", ""))
@@ -306,18 +310,22 @@ def run_update(out):
     out.put(("done", summary(code, lines, result, cancelled)))
 
 
-# The installer writes its log as it goes and its result at the end. The tray, restarted by it, takes the result file
-# away soon after, so a log that stops changing counts as done too
-def follow_installer(out):
-    out.put(("line", "Installing HTPC Suite..."))
-    pos, last, end = 0, time.monotonic(), time.monotonic() + INSTALL_LIMIT
-    while time.monotonic() < end:
+def read_result():
+    for path in (SUITE_RESULT, SUITE_SHOWN):
         try:
-            text = SUITE_RESULT.read_text(encoding="utf-8-sig").strip()
-            if text:
-                return text
+            text = path.read_text(encoding="utf-8-sig").strip()
         except OSError:
-            pass
+            continue
+        if text:
+            return text
+    return None
+
+
+# Passes on the installer's log until its guard is done, which also covers going back to the previous version
+def follow_installer(out):
+    pos, end = 0, time.monotonic() + INSTALL_LIMIT
+    while True:
+        running = SUITE_PLAN.exists() and time.monotonic() < end
         try:
             with open(SUITE_LOG, encoding="utf-8", errors="replace") as f:
                 f.seek(pos)
@@ -325,121 +333,167 @@ def follow_installer(out):
                 pos = f.tell()
         except OSError:
             new = ""
-        for line in new.splitlines():
-            if line.strip():
-                out.put(("line", line.strip()))
-                last = time.monotonic()
-        if time.monotonic() - last > QUIET:
-            return None
-        time.sleep(1)
-    return None
+        for line in map(plain_line, new.splitlines()):
+            if line and not line.startswith(VERSIONS):
+                out.put(("line", line))
+        if not running:
+            return read_result() or UNKNOWN
+        time.sleep(0.25)
 
 
-def main():
-    import tkinter as tk
-    from tkinter import font as tkfont
+# HTPC Settings imports this file for its controller reading, so the window's own imports wait until it's made
+def make_window(app):
+    from PySide6.QtCore import QEvent, Qt, QTimer
+    from PySide6.QtWidgets import QHBoxLayout, QLabel, QPlainTextEdit, QProgressBar, QPushButton, QTextBrowser, QVBoxLayout, QWidget
 
-    bg, accent, soft, plain, good = "#101418", "#ffb74d", "#c8d0d8", "#232b33", "#9ccc65"
-    sizes = {"heading": 34, "status": 22, "activity": 18, "hint": 18, "button": 20, "body": 16}
-    write_log("started from Steam")
-    root = tk.Tk()
-    root.title("Update HTPC Suite")
-    root.configure(bg=bg)
-    # Not kept on top and never given the focus again, so Alt+Tab and other windows work the whole time
-    root.attributes("-fullscreen", True)
-    fonts = {
-        "heading": tkfont.Font(family=SANS, size=sizes["heading"], weight="bold"),
-        "status": tkfont.Font(family=SANS, size=sizes["status"]),
-        "activity": tkfont.Font(family=MONO, size=sizes["activity"]),
-        "hint": tkfont.Font(family=SANS, size=sizes["hint"]),
-        "button": tkfont.Font(family=SANS, size=sizes["button"], weight="bold"),
-        "body": tkfont.Font(family=MONO, size=sizes["body"]),
-    }
-    # The footer is packed first, so the buttons stay on screen however small the window gets
-    footer = tk.Frame(root, bg=bg)
-    footer.pack(side="bottom", fill="x", pady=(10, 30))
-    bar = tk.Frame(footer, bg=bg)
-    bar.pack(pady=(0, 12))
-    hint = tk.Label(footer, fg=soft, bg=bg, font=fonts["hint"])
-    hint.pack(fill="x")
-    heading = tk.Label(root, text="Updating HTPC Suite", fg=accent, bg=bg, font=fonts["heading"])
-    heading.pack(pady=(50, 8))
-    status = tk.Label(root, text="Checking for updates...", fg="white", bg=bg, font=fonts["status"])
-    status.pack(pady=(0, 6))
-    activity = tk.Label(root, fg=soft, bg=bg, font=fonts["activity"])
-    activity.pack(pady=(0, 14))
-    # A small requested size, since the text box would otherwise push the buttons off a small screen
-    body = tk.Text(root, bg=bg, fg=soft, font=fonts["body"], relief="flat", highlightthickness=0, wrap="word", width=1, height=1)
-    body.configure(state="disabled", takefocus=0)
-    body.pack(fill="both", expand=True, padx=120, pady=(0, 10))
+    import settings_tv
+    import suite_gui
 
+    look = settings_tv.Look(app)
     out = queue.Queue()
     pads = PadButtons()
     menu = Menu()
-    widgets, locked = [], []
-    state = {"phase": "working", "at": None, "started": time.monotonic(), "open": True, "installer": False}
+    buttons = []
+    state = {"phase": "working", "at": None, "started": time.monotonic(), "done": False, "installer": False}
+    keys = {
+        Qt.Key.Key_Left: lambda: step(-1),
+        Qt.Key.Key_Right: lambda: step(1),
+        Qt.Key.Key_Return: lambda: select(),
+        Qt.Key.Key_Enter: lambda: select(),
+        Qt.Key.Key_Space: lambda: select(),
+        Qt.Key.Key_Escape: lambda: back(),
+        Qt.Key.Key_Up: lambda: scroll_by(-120),
+        Qt.Key.Key_Down: lambda: scroll_by(120),
+    }
 
-    def append(text):
-        body.configure(state="normal")
-        body.insert("end", text + "\n")
-        body.configure(state="disabled")
-        body.see("end")
+    class Window(QWidget):
+        # Closing the window during an update only moves it aside, the same as B
+        def closeEvent(self, event):
+            if not state["done"]:
+                event.ignore()
+                back()
+                return
+            timer.stop()
+            clear_cancel()
+            event.accept()
+            app.quit()
 
-    def fit(event=None):
-        if event is not None and event.widget is not root:
-            return
-        width, height = root.winfo_width(), root.winfo_height()
-        if width < 2 or height < 2:
-            return
-        scale = ui_scale(width, height)
-        for name, font in fonts.items():
-            font.configure(size=max(9, round(sizes[name] * scale)))
-        wrap = max(200, width - round(80 * scale))
-        status.configure(wraplength=wrap)
-        hint.configure(wraplength=wrap)
-        body.pack_configure(padx=round(120 * scale))
-        for w in widgets + locked:
-            w.configure(padx=round(34 * scale), pady=round(12 * scale))
+        # The buttons send their keys here first. A key still held from HTPC Settings repeats, which must not select
+        def eventFilter(self, _obj, event):
+            if event.type() != QEvent.Type.KeyPress or event.key() not in keys:
+                return False
+            if not event.isAutoRepeat() or event.key() in (Qt.Key.Key_Up, Qt.Key.Key_Down):
+                keys[event.key()]()
+            return True
 
-    def paint():
-        for n, w in enumerate(widgets):
-            chosen = n == menu.index
-            w.configure(bg=accent if chosen else plain, fg="#101418" if chosen else "white")
+    root = Window()
+    root.setObjectName("shell")
+    root.updates = out
+    root.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+    root.setWindowTitle("Update HTPC Suite")
+    root.setWindowIcon(suite_gui.app_icon())
+
+    def label(name, text=""):
+        widget = QLabel(text)
+        widget.setObjectName(name)
+        widget.setTextFormat(Qt.TextFormat.PlainText)
+        widget.setWordWrap(True)
+        return widget
+
+    heading = label("heading", "Updating HTPC Suite")
+    status = label("status", "Checking for updates...")
+    activity = label("notice", activity_text(0))
+    progress = QProgressBar()
+    progress.setTextVisible(False)
+    progress.setAccessibleName("Update progress")
+    news = QTextBrowser()
+    news.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+    news.document().setDocumentMargin(round(14 * look.scale))
+    news.hide()
+    body = QPlainTextEdit()
+    body.setReadOnly(True)
+    body.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+    body.setAccessibleName("Update steps")
+    body.document().setDocumentMargin(round(14 * look.scale))
+    # Keeps the newest line in view, also when a longer hint makes the box shorter
+    scroll = body.verticalScrollBar()
+    scroll.rangeChanged.connect(lambda _low, high: scroll.setValue(high))
+    bar = QHBoxLayout()
+    bar.addStretch()
+    content = QVBoxLayout()
+    content.setContentsMargins(60, 0, 60, 14)
+    content.setSpacing(12)
+    content.addWidget(heading)
+    content.addWidget(status)
+    content.addWidget(activity)
+    content.addWidget(progress)
+    content.addWidget(body, 1)
+    content.addWidget(news, 1)
+    content.addLayout(bar)
+    footer = QWidget()
+    footer.setObjectName("footer")
+    foot = QHBoxLayout(footer)
+    foot.setContentsMargins(40, 14, 40, 14)
+    hint, controls = label("help"), QLabel()
+    controls.setObjectName("hints")
+    foot.addWidget(hint, 1)
+    foot.addSpacing(30)
+    foot.addWidget(controls)
+    layout = QVBoxLayout(root)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(0)
+    layout.addLayout(content, 1)
+    layout.addWidget(footer)
+    ring = settings_tv.FocusRing(root, look)
+
+    # A bar that moves while the number of steps isn't known, or an empty one with reduced motion
+    def show_progress(done=0, total=0):
+        if total == 0 and look.prefs["reduce_motion"]:
+            total = 1
+        progress.setRange(0, total)
+        progress.setValue(done)
+
+    def scroll_by(amount):
+        shown = (news if state["phase"] == "news" else body).verticalScrollBar()
+        shown.setValue(shown.value() + round(amount * look.scale))
+
+    def paint(animate=True):
+        buttons[menu.index].setFocus(Qt.FocusReason.TabFocusReason)
+        ring.follow(buttons[menu.index], animate)
 
     def show(phase):
         state["phase"] = phase
         menu.show(phase)
-        for w in widgets + locked:
-            w.destroy()
-        widgets.clear()
-        locked.clear()
-        for key, label in ACTIONS[phase]:
+        old = [bar.itemAt(n).widget() for n in range(1, bar.count())]
+        buttons.clear()
+        for key, text in ACTIONS[phase]:
+            button = QPushButton(text)
+            bar.addWidget(button)
             if key in LOCKED.get(phase, ()):
-                w = tk.Label(bar, text=label, font=fonts["button"], bg="#1a2026", fg="#59636d", highlightthickness=2, highlightbackground="#2c343c")
-                w.pack(side="left", padx=10)
-                locked.append(w)
+                button.setEnabled(False)
                 continue
-            w = tk.Label(bar, text=label, font=fonts["button"], cursor="hand2", highlightthickness=2, highlightbackground=soft)
-            w.pack(side="left", padx=10)
-            w.bind("<Enter>", lambda _e, i=len(widgets): (setattr(menu, "index", i), paint()))
-            w.bind("<Button-1>", lambda _e, k=key: act(k))
-            widgets.append(w)
+            button.installEventFilter(root)
+            button.clicked.connect(lambda _checked=False, k=key: act(k))
+            buttons.append(button)
+            # Only a button on screen can take the focus
+            if root.isVisible():
+                button.show()
         if phase in HINTS:
-            hint.configure(text=HINTS[phase])
-        paint()
-        fit()
-
-    def close():
-        state["open"] = False
-        clear_cancel()
-        root.destroy()
+            hint.setText(HINTS[phase])
+        controls.setText(f"Ⓐ  Select      Ⓑ  {BACK_LABELS[BACK[phase]]}")
+        controls.setAccessibleName(f"A selects, and B does this: {BACK_LABELS[BACK[phase]]}")
+        paint(animate=False)
+        for button in old:
+            bar.removeWidget(button)
+            button.hide()
+            button.deleteLater()
 
     def begin():
         threading.Thread(target=lambda: guard(run_update, out), daemon=True).start()
 
     def act(key):
         if key == "hide":
-            root.iconify()
+            root.setWindowState(root.windowState() | Qt.WindowState.WindowMinimized)
         elif key == "cancel":
             show("confirm")
         elif key == "keep":
@@ -448,52 +502,59 @@ def main():
             try:
                 CANCEL_FILE.touch()
             except OSError as e:
-                append(f"Couldn't cancel: {e}")
+                body.appendPlainText(f"Couldn't cancel: {e}")
                 return show("working")
-            status.configure(text="Stopping after the current step...")
+            status.setText("Stopping after the current step...")
             write_log("cancel requested")
             show("stopping")
         elif key == "retry":
-            state.update(at=None, started=time.monotonic(), installer=False)
-            heading.configure(text="Updating HTPC Suite")
-            status.configure(text="Trying again...", fg="white")
-            root.title("Update HTPC Suite")
-            append("--- Trying again ---")
+            state.update(at=None, done=False, started=time.monotonic(), installer=False)
+            heading.setText("Updating HTPC Suite")
+            status.setText("Trying again...")
+            root.setWindowTitle("Update HTPC Suite")
+            activity.show()
+            show_progress()
+            progress.show()
+            body.appendPlainText("Trying again")
             show("working")
             begin()
+        elif key == "news":
+            state["at"] = None
+            heading.setText("What's new")
+            root.setWindowTitle("What's new")
+            news.setMarkdown(suite_gui.Changelog.FILE.read_text(encoding="utf-8").partition("\n")[2])
+            for widget in (status, body):
+                widget.hide()
+            news.show()
+            show("news")
         elif key == "close":
-            close()
+            root.close()
 
-    def back(_event=None):
+    def select():
+        look.sounds.play("select")
+        act(menu.current())
+
+    def back():
+        look.sounds.play("back")
         act(BACK[state["phase"]])
 
     def step(amount):
+        before = menu.index
         menu.move(amount)
+        look.sounds.play("edge" if menu.index == before else "move")
         paint()
-
-    # Closing the window during an update only moves it aside, the same as B
-    root.protocol("WM_DELETE_WINDOW", back)
-    root.bind("<Escape>", back)
-    root.bind("<Left>", lambda _e: step(-1))
-    root.bind("<Right>", lambda _e: step(1))
-    root.bind("<Return>", lambda _e: act(menu.current()))
-    root.bind("<space>", lambda _e: act(menu.current()))
-    root.bind("<Configure>", fit)
-    # Keys only reach Tk's focused widget, which it can forget while minimized. This never pulls the window to the front
-    root.bind("<Map>", lambda e: root.focus_set() if e.widget is root else None)
 
     def finish(text):
         failed = update_failed(text)
-        state["at"] = time.monotonic() + close_delay(text)
-        heading.configure(text=result_heading(text))
-        status.configure(text=text, fg=accent if failed else good)
-        activity.configure(text="")
-        show("retry" if failed and not state["installer"] else "done")
-
-    # The poll runs every 40 ms, so only a changed text is drawn again
-    def say(widget, text):
-        if widget.cget("text") != text:
-            widget.configure(text=text)
+        state.update(at=time.monotonic() + close_delay(text), done=True)
+        heading.setText(result_heading(text))
+        status.setText(text)
+        activity.hide()
+        progress.hide()
+        if state["installer"]:
+            show("done" if failed or text.startswith(CANCELLED) else "updated")
+        else:
+            show("retry" if failed else "done")
 
     def pump():
         while not out.empty():
@@ -505,44 +566,68 @@ def main():
                 continue
             write_log(text)
             if kind == "line":
-                append(text)
+                body.appendPlainText(text)
                 if PAST_SAFE_POINT in text and not state["installer"]:
                     state["installer"] = True
                     show("installing")
+                step_line = STEP.match(text)
+                if step_line:
+                    show_progress(int(step_line[1]) - 1, int(step_line[2]))
+                elif not text.endswith(" updated"):
+                    show_progress()
                 if state["phase"] != "stopping":
-                    status.configure(text=text[:90])
+                    status.setText(textwrap.shorten(text, 90, placeholder="..."))
             else:
                 finish(text)
         if state["at"]:
             left = int(state["at"] - time.monotonic())
             if left <= 0:
-                return close()
-            choose = "Left and right to choose, A to select. " if len(menu.keys) > 1 else "A or B to close. "
-            say(hint, f"{choose}Closes by itself in {left}s.")
-            title = f"Update HTPC Suite (closes in {left}s)"
-            if root.title() != title:
-                root.title(title)
-        else:
-            say(activity, activity_text(time.monotonic() - state["started"]))
+                root.close()
+                return
+            hint.setText(f"This window closes by itself in {left} s.")
+            root.setWindowTitle(f"Update HTPC Suite (closes in {left}s)")
+        elif not state["done"]:
+            activity.setText(activity_text(time.monotonic() - state["started"]))
         hit = pads.newly()
         # Only while this window is in use, so a button pressed in another program does nothing here
-        if hit and in_front(root):
+        if root.isActiveWindow():
             if hit & PAD_LEFT:
                 step(-1)
             if hit & PAD_RIGHT:
                 step(1)
+            held = 0
+            for pressed in pads.buttons.values():
+                held |= pressed
+            if held & (PAD_UP | PAD_DOWN):
+                scroll_by(-24 if held & PAD_UP else 24)
             if hit & PAD_A:
-                act(menu.current())
+                select()
             elif hit & PAD_B:
                 back()
-        if state["open"]:
-            root.after(POLL_MS, pump)
 
+    show_progress()
+    timer = QTimer(root)
+    timer.timeout.connect(pump)
     show("working")
     begin()
-    root.after(POLL_MS, pump)
-    root.mainloop()
-    return 0
+    timer.start(POLL_MS)
+    return root
+
+
+def main():
+    from PySide6.QtWidgets import QApplication
+
+    write_log("started from Steam")
+    app = QApplication(sys.argv)
+    app.setDesktopFileName("htpc-suite")
+    root = make_window(app)
+    # Not kept on top and never brought to the front again, so Alt+Tab and other windows work the whole time
+    root.showFullScreen()
+    if os.name == "nt":
+        import screens
+
+        screens.bring_to_front(int(root.winId()))
+    return app.exec()
 
 
 def guard(fn, out):

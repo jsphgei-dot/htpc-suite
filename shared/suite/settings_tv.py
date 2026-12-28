@@ -178,7 +178,7 @@ def style_sheet(scale, theme):
     QWidget#footer {{ border-top: 1px solid {t["line"]}; }}
     QLabel {{ background: transparent; }}
     QLabel#brand {{ font-size: {px(SIDEBAR_TEXT)}; font-weight: bold; padding: {px(28)} {px(28)} {px(16)} {px(28)}; }}
-    QLabel#heading {{ font-size: {px(HEADING)}; font-weight: bold; padding: {px(40)} 0 {px(10)} 0; }}
+    QLabel#heading {{ font-size: {px(HEADING)}; font-weight: bold; padding: {px(40)} 0 {px(10)} 0; qproperty-indent: 0; }}
     QLabel#notice, QLabel#help, QLabel#caption {{ color: {t["dim"]}; font-size: {px(CAPTION)}; }}
     QLabel#hints {{ font-size: {px(CAPTION)}; }}
     QFrame#rule {{ background: {t["line"]}; }}
@@ -219,6 +219,8 @@ def style_sheet(scale, theme):
     QScrollBar:vertical {{ background: transparent; width: {px(10)}; }}
     QScrollBar::handle:vertical {{ background: {t["off"]}; border-radius: {px(5)}; min-height: {px(40)}; }}
     QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; }}
+    QProgressBar {{ background: {t["list"]}; border: 1px solid {t["line"]}; border-radius: {px(5)}; max-height: {px(10)}; }}
+    QProgressBar::chunk {{ background: {t["accent"]}; border-radius: {px(4)}; }}
     QToolTip {{ background: {t["sidebar"]}; color: {t["text"]}; border: 1px solid {t["line"]}; }}
     """
 

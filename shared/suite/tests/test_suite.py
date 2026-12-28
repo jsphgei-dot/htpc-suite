@@ -6788,7 +6788,11 @@ class Updates(unittest.TestCase):
     def test_update_result_is_shown_once(self):
         core = self.core
         tmp = Path(tempfile.mkdtemp())
-        with mock.patch.object(core, "UPDATE_RESULT", tmp / "suite-update.result"):
+        with (
+            mock.patch.object(core, "UPDATE_RESULT", tmp / "suite-update.result"),
+            mock.patch.object(core, "UPDATE_SHOWN", tmp / "suite-update.shown"),
+            mock.patch.object(core, "UPDATE_PROBLEMS", tmp / "suite-update.problems"),
+        ):
             self.assertIsNone(core.take_update_result())
             (tmp / "suite-update.result").write_text("HTPC Suite updated\n")
             self.assertEqual(core.take_update_result(), "HTPC Suite updated")
@@ -6816,6 +6820,8 @@ class Updates(unittest.TestCase):
             mock.patch.object(core.add_ons, "ADD_ONS", [add_on]),
             mock.patch.object(core, "UPDATE_LOG", tmp / "log"),
             mock.patch.object(core, "UPDATE_RESULT", tmp / "result"),
+            mock.patch.object(core, "UPDATE_SHOWN", tmp / "shown"),
+            mock.patch.object(core, "UPDATE_PLAN", tmp / "suite-update-plan.json"),
             mock.patch.object(core, "git", return_value=mock.Mock(stdout="")),
             mock.patch.object(core, "fast_forward") as ff,
             mock.patch.object(core.subprocess, "Popen") as popen,
@@ -8777,14 +8783,48 @@ class InstallLists(unittest.TestCase):
 
         self.assertEqual(s.result_heading("Couldn't update Cemu"), "Update failed")
         self.assertEqual(s.result_heading("Couldn't update Cemu\nHTPC Suite updated"), "Update failed")
+        self.assertEqual(s.result_heading("Everything is already up to date"), "You're up to date")
         # The installer's notes sit above a good last line, and those aren't a failure
         self.assertEqual(s.result_heading("A note\nHTPC Suite updated"), "Update finished")
         self.assertEqual(s.result_heading(s.summary(0, ["Cemu updated"], cancelled=True)), "Update canceled")
         self.assertEqual(s.result_heading(s.summary(1, ["Couldn't update Cemu"], cancelled=True)), "Update failed")
-        self.assertEqual(s.activity_text(65), "Working..  1:05")
-        self.assertEqual(s.ui_scale(960, 540), 0.55)
-        self.assertEqual(s.ui_scale(1920, 1080), 1.0)
-        self.assertEqual(s.ui_scale(7680, 4320), 2.0)
+        self.assertEqual(s.activity_text(65), "Working for 1:05")
+        # Terminal color codes and the arrow come off the installer's lines
+        self.assertEqual(s.plain_line("\x1b[1m==>\x1b[0m Checking dependencies\n"), "Checking dependencies")
+
+    # The restarted tray app takes the result first, and the window still reads it, right after the guard is done (BUG-191)
+    def test_the_update_window_reads_a_result_the_tray_took(self):
+        import queue
+
+        import steam_update as s
+        import suite_core as core
+
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        plan, result, shown, log = (tmp / name for name in ("plan", "result", "shown", "log"))
+        with (
+            mock.patch.multiple(s, SUITE_PLAN=plan, SUITE_RESULT=result, SUITE_SHOWN=shown, SUITE_LOG=log),
+            mock.patch.multiple(core, UPDATE_RESULT=result, UPDATE_SHOWN=shown, UPDATE_PROBLEMS=tmp / "problems"),
+        ):
+            plan.write_text("{}")
+            log.write_text("==> Updating HTPC Suite (v1 to v2)\n==> Copying files\n")
+            result.write_text("HTPC Suite updated\n")
+
+            def end(_seconds):
+                self.assertEqual(core.take_update_result(), "HTPC Suite updated")
+                with log.open("a") as f:
+                    f.write("==> Done\n")
+                plan.unlink()
+
+            out = queue.Queue()
+            with mock.patch.object(s.time, "sleep", side_effect=end) as slept:
+                self.assertEqual(s.follow_installer(out), "HTPC Suite updated")
+            slept.assert_called_once()
+            self.assertEqual([out.get()[1] for _ in range(out.qsize())], ["Copying files", "Done"])
+            shown.unlink()
+            # With no result at all it says so, never that nothing was new
+            self.assertEqual(s.follow_installer(out), s.UNKNOWN)
+            self.assertTrue(s.update_failed(s.summary(0, [], s.UNKNOWN)))
 
     def test_a_pad_reads_y_and_the_stick_without_crashing(self):
         import steam_update as s
@@ -8999,6 +9039,90 @@ class SettingsTv(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
         self.app = settings_tv.QApplication.instance() or settings_tv.QApplication([])
+
+    # Steps move the bar, and a finished suite update offers What's new, which stays open until it's closed
+    def test_the_update_window_shows_progress_and_whats_new(self):
+        import steam_update as s
+
+        from PySide6.QtWidgets import QProgressBar, QPushButton, QTextBrowser
+
+        def run(out):
+            for line in ("Updating Cemu (2 of 4)", "Cemu updated"):
+                out.put(("line", line))
+
+        with (
+            mock.patch.object(s, "run_update", run),
+            mock.patch.object(s, "PadButtons", lambda: mock.Mock(newly=lambda: 0, buttons={})),
+            mock.patch.object(s, "CANCEL_FILE", self.tmp / "cancel"),
+            mock.patch.object(s, "LOG", self.tmp / "log"),
+            mock.patch.object(s.threading, "Thread", lambda target, daemon: mock.Mock(start=target)),
+        ):
+            self.tv.write_json(self.tv.PREFS, {"sounds": False})
+            window = s.make_window(self.app)
+            self.addCleanup(window.deleteLater)
+            window.show()
+            timer = next(t for t in window.findChildren(self.tv.QTimer) if t.interval() == s.POLL_MS)
+            timer.stop()
+            timer.timeout.emit()
+            bar = window.findChild(QProgressBar)
+            self.assertEqual((bar.value(), bar.maximum()), (1, 4))
+            window.updates.put(("installer", ""))
+            window.updates.put(("done", "HTPC Suite updated"))
+            timer.timeout.emit()
+            buttons = {b.text(): b for b in window.findChildren(QPushButton) if not b.isHidden()}
+            self.assertEqual(list(buttons), ["Close", "What's new"])
+            buttons["What's new"].click()
+            self.assertFalse(window.findChild(QTextBrowser).isHidden())
+            with mock.patch.object(s.time, "monotonic", return_value=s.time.monotonic() + 3600):
+                timer.timeout.emit()
+            self.assertTrue(window.isVisible())
+            with mock.patch.object(self.app, "quit"):
+                self.assertTrue(window.close())
+
+    # The window follows HTPC Settings' look, and moves through its phases without starting a real update
+    def test_the_update_window_uses_the_settings_look(self):
+        import steam_update
+
+        from PySide6.QtWidgets import QLabel, QPlainTextEdit, QPushButton
+
+        self.tv.write_json(self.tv.PREFS, {"text_size": "Largest", "contrast": True, "sounds": False})
+        idle = mock.Mock(newly=lambda: 0, buttons={})
+        with (
+            mock.patch.object(steam_update, "run_update", lambda out: None),
+            mock.patch.object(steam_update, "PadButtons", lambda: idle),
+            mock.patch.object(steam_update, "CANCEL_FILE", self.tmp / "cancel"),
+        ):
+            window = steam_update.make_window(self.app)
+            self.addCleanup(window.deleteLater)
+            self.assertIn(self.tv.THEMES["contrast"]["accent"], self.app.styleSheet())
+
+            def shown():
+                return [b.text() for b in window.findChildren(QPushButton) if not b.isHidden()]
+
+            def press(text):
+                next(b for b in window.findChildren(QPushButton) if b.text() == text and not b.isHidden()).click()
+
+            window.show()
+            self.app.processEvents()
+            self.assertEqual(shown(), ["Use the PC", "Cancel update"])
+            press("Cancel update")
+            self.assertEqual(shown(), ["Keep updating", "Yes, cancel"])
+            # The focus moves to the new buttons, and the newest line stays in view as the box changes size
+            self.assertEqual(window.focusWidget().text(), "Keep updating")
+            log = window.findChild(QPlainTextEdit)
+            for n in range(60):
+                log.appendPlainText(f"Line {n}")
+            window.resize(900, 700)
+            self.app.processEvents()
+            self.assertEqual(log.verticalScrollBar().value(), log.verticalScrollBar().maximum())
+            self.assertGreater(log.verticalScrollBar().maximum(), 0)
+            press("Yes, cancel")
+            self.assertTrue((self.tmp / "cancel").exists())
+            self.assertEqual(shown(), ["Use the PC"])
+            # Closing it while the update runs only moves it aside
+            self.assertFalse(window.close())
+            self.assertTrue(window.isMinimized())
+            self.assertEqual(window.findChild(QLabel, "heading").text(), "Updating HTPC Suite")
 
     # Each line between rows flashed up as its own small window while the pages were built
     def test_building_a_page_shows_no_window_of_its_own(self):
@@ -11363,7 +11487,11 @@ class UpdateReporting(unittest.TestCase):
         core = self.load_as("linux")
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, tmp)
-        with mock.patch.object(core, "UPDATE_RESULT", tmp / "r"), mock.patch.object(core, "UPDATE_PROBLEMS", tmp / "p"):
+        with (
+            mock.patch.object(core, "UPDATE_RESULT", tmp / "r"),
+            mock.patch.object(core, "UPDATE_SHOWN", tmp / "s"),
+            mock.patch.object(core, "UPDATE_PROBLEMS", tmp / "p"),
+        ):
             core.save_update_problems(["Couch TV: installing Example.Browser failed"])
             (tmp / "r").write_text("HTPC Suite updated\n")
             self.assertEqual(core.take_update_result(), "Couldn't update Couch TV: installing Example.Browser failed\nHTPC Suite updated")
@@ -11388,7 +11516,7 @@ class UpdateReporting(unittest.TestCase):
     def test_steam_update_keeps_part_failures_next_to_the_installer_result(self):
         import steam_update
 
-        lines = ["Couldn't update Couch TV: x", "Installing Couch TV, and HTPC Suite restarts in a moment"]
+        lines = ["Couldn't update Couch TV: x", "Installing Couch TV. HTPC Suite restarts at the end"]
         self.assertEqual(steam_update.summary(1, lines, "HTPC Suite updated"), "Couldn't update Couch TV: x\nHTPC Suite updated")
         self.assertEqual(steam_update.summary(0, [], "HTPC Suite updated"), "HTPC Suite updated")
 

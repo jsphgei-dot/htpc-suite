@@ -43,7 +43,7 @@ $RuntimeSha256 = '32b6cf90a03e2bc15fda8d2ab7ff78c4870f138887d612932650ce764efaab
 $RuntimeUrl = "https://github.com/astral-sh/python-build-standalone/releases/download/$RuntimeBuild/cpython-$RuntimePy+$RuntimeBuild-x86_64-pc-windows-msvc-install_only_stripped.tar.gz"
 # The same imports linux\install.sh checks, without evdev, which is Linux only. No double quotes, which Windows
 # PowerShell drops on the way to python
-$RuntimeCheck = 'import tomllib, ctypes, tkinter, PySide6.QtWidgets, PySide6.QtNetwork; print(1)'
+$RuntimeCheck = 'import tomllib, ctypes, PySide6.QtWidgets, PySide6.QtNetwork; print(1)'
 $App = Join-Path $Share 'htpc_suite.py'
 # The suite's own MinGit from setup.ps1, used when the PC has no Git of its own
 $MinGit = Join-Path $Share 'programs\mingit\cmd'
@@ -446,7 +446,7 @@ function Enable-RomShare {
 
 function Install-Suite {
     $first = -not (Test-Path -LiteralPath (Join-Path $Share '.installed'))
-    Say ($(if ($first) { 'Installing the htpc suite' } else { 'Updating the htpc suite' }))
+    Say ($(if ($first) { 'Installing HTPC Suite' } else { 'Updating HTPC Suite' }))
     New-Item -ItemType Directory -Force -Path $Share, $Files, $Bin | Out-Null
 
     # The pinned packages go into a new environment that is only used once it passes the checks, and the one in use is
@@ -457,7 +457,7 @@ function Install-Suite {
     Remove-OldRuntimes @((Get-VenvTarget), $previous, $target)
     Install-TestTools $Py
 
-    Say 'Staging the opt in parts'
+    Say 'Copying files'
     foreach ($f in @($SuitePy) + 'CHANGELOG.md', 'release-signers', 'release-pins', 'touch-games.txt') { Copy-Item -LiteralPath (Join-Path $Repo "shared\suite\$f") -Destination $Share -Force }
     # Removes the files of the old .cia installer
     Remove-Item -LiteralPath (Join-Path $Share 'title_install.py'), (Join-Path $Share 'title-install.pid') -Force -ErrorAction SilentlyContinue
@@ -474,7 +474,7 @@ function Install-Suite {
     Copy-Fresh (Join-Path $Repo 'shared\steam-art') (Join-Path $Files 'steam-art')
     Update-AddOns
 
-    Say 'Installing the HTPC Suite tray app and commands'
+    Say 'Copying the HTPC Suite app'
     $commands = @{ 'htpc-suite' = 'htpc_suite.py'; 'htpc-rom-links' = 'rom_links.py'; 'htpc-steam-games' = 'steam_games.py'; 'htpc-save-sync' = 'save_sync.py'; 'htpc-game-list' = 'game_list.py' }
     foreach ($name in $commands.Keys) {
         Set-Content -LiteralPath (Join-Path $Bin "$name.cmd") -Value "@`"$Py`" `"$(Join-Path $Share $commands[$name])`" %*" -Encoding ASCII
@@ -485,7 +485,7 @@ function Install-Suite {
     New-Shortcut $StartMenu ''
     New-Shortcut $Startup '--hidden'
 
-    Say 'Refreshing the parts that are turned on'
+    Say 'Updating the parts you use'
     Invoke-Suite --refresh-files
     Set-Content -LiteralPath (Join-Path $Share '.installed') -Value 'installed'
 
@@ -520,7 +520,7 @@ function Install-Suite {
         Invoke-Suite --provision
     }
 
-    if (Stop-TrayApp) { Say 'Restarting the running tray app' }
+    if (Stop-TrayApp) { Say 'Restarting HTPC Suite' }
     Start-TrayApp
     if ($script:Failed) {
         Write-Warning 'Some parts could not be changed, see above'

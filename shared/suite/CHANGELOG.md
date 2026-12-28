@@ -21,6 +21,8 @@ In testing on the `nightly` branch. The date and commit are added when it's rele
 ### Changed
 
 * **No lock screen on the TV.** On Linux with KDE, **Screen stays on** now also keeps the PC from locking when it's idle or wakes from sleep, since you can't type a password with a controller. An update adds this where you turned the part on in HTPC Suite. If the part now shows as off, turn it on once. Anyone at the PC can then use your account without a password. If you turn the lock back on in System Settings, updates leave it on.
+* **The update window matches HTPC Settings.** It now has the same colors, buttons, highlight and footer, and follows your text size, high contrast and sound choices. On Linux its text was tiny and hard to read from the couch.
+* **See how far an update is.** The update window names the program it's updating and how many are left, with a progress bar and plainer descriptions of each step. When a new version of HTPC Suite is in, **What's new** shows the changes right there.
 * **Shorter descriptions.** Each part in the HTPC Suite window and HTPC Settings now has at most two short sentences instead of a paragraph.
 * **One Update now for everything.** When updates are found, the HTPC Suite window shows one **Update now** button instead of one for programs and another for the suite. There, in the tray menu and in HTPC Settings, it checks once more and installs everything in one go: HTPC Suite, its add-ons and its programs.
 * **Sharper 3D games on NVIDIA cards.** On Windows with an NVIDIA card, Dolphin, PCSX2, melonDS and Azahar now draw games at twice the console's resolution, so they look much less blocky on a TV. A resolution you chose in an emulator stays.
@@ -34,6 +36,7 @@ In testing on the `nightly` branch. The date and commit are added when it's rele
 
 ### Fixed
 
+* **Updates end when they're done.** The update window could wait 45 seconds after HTPC Suite was updated and then say everything was already up to date. It now shows the real result as soon as the update ends.
 * **Games fill the TV on Windows.** An emulator's own full screen option sometimes did nothing until Steam was restarted, which left the game in a window. HTPC Suite now puts the game in full screen itself if it's still in a window about 5 seconds after it opens.
 * **No black dashes in Switchfin videos.** On some PCs, such as ones with 10th generation Intel graphics, changing the video quality could leave rows of black and colored dashes in the picture until Switchfin was restarted. The suite now installs its own patched Switchfin in place of the original, and your sign in and settings stay.
 * **Subtitles show at every quality in Switchfin.** They were missing when the Jellyfin server converted the video, such as at 3 Mbps. The server now draws them into the picture, which needs Jellyfin 10.10 or later. Older servers send them separately.

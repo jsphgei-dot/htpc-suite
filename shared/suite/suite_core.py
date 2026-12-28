@@ -33,6 +33,7 @@ import restart
 from suite_common import (
     CONFIG,
     HOME,
+    INSTALLER_STARTED,
     LOCALAPPDATA,
     NO_WINDOW,
     PAST_SAFE_POINT,
@@ -5171,6 +5172,10 @@ def move_to_channel(repo):
 # The installer writes how a tray started update went here, and the tray app shows it once
 UPDATE_LOG = SHARE / "suite-update.log"
 UPDATE_RESULT = SHARE / "suite-update.result"
+# The result once the tray app has shown it, kept for the update window to read
+UPDATE_SHOWN = SHARE / "suite-update.shown"
+# There from the start of an update until its guard is done
+UPDATE_PLAN = SHARE / "suite-update-plan.json"
 # Parts that failed in the same Update now. The installer restarts the tray, so without this the new tray only showed
 # "HTPC Suite updated" and the failure was lost
 UPDATE_PROBLEMS = SHARE / "suite-update.problems"
@@ -5183,6 +5188,12 @@ def update_cancelled():
     return bool(path) and os.path.exists(path)
 
 
+# The update window shows each step as it starts. The tray app shows only the results, so it doesn't ask for these
+def show_step(text):
+    if os.environ.get("HTPC_UPDATE_STEPS"):
+        print(text, flush=True)
+
+
 def save_update_problems(problems):
     if problems:
         UPDATE_PROBLEMS.write_text("".join(f"Couldn't update {p}\n" for p in problems), encoding="utf-8")
@@ -5192,10 +5203,10 @@ def save_update_problems(problems):
 
 def take_update_result():
     try:
-        text = UPDATE_RESULT.read_text(encoding="utf-8-sig").strip()
+        os.replace(UPDATE_RESULT, UPDATE_SHOWN)
+        text = UPDATE_SHOWN.read_text(encoding="utf-8-sig").strip()
     except OSError:
         return None
-    UPDATE_RESULT.unlink(missing_ok=True)
     try:
         problems = UPDATE_PROBLEMS.read_text(encoding="utf-8").strip()
     except OSError:
@@ -5233,9 +5244,8 @@ def start_guarded(before, command, swap=None):
         if WINDOWS
         else [str(HOME / ".local/bin/htpc-suite"), "--list"]
     )
-    plan = UPDATE_LOG.with_name("suite-update-plan.json")
     write_json(
-        plan,
+        UPDATE_PLAN,
         {
             "repos": repos,
             "swap": swap,
@@ -5248,7 +5258,7 @@ def start_guarded(before, command, swap=None):
         },
     )
     UPDATE_LOG.write_text("", encoding="utf-8")
-    guard = [sys.executable, str(Path(__file__).with_name("update_guard.py")), str(plan)]
+    guard = [sys.executable, str(Path(__file__).with_name("update_guard.py")), str(UPDATE_PLAN)]
     if WINDOWS:
         subprocess.Popen(
             guard,
@@ -5291,6 +5301,7 @@ def add_ons_behind():
 # Pulls the checkouts that are behind and reruns the installer, which restarts the tray app on the new code
 def update_suite():
     src = source()
+    show_step("Checking for a new version of HTPC Suite")
     behind = suite_behind()
     newer, problems = add_ons_behind()
     for problem in problems:
@@ -5327,6 +5338,7 @@ def update_suite():
                 move_to_channel(repo)
             fast_forward(repo)
     UPDATE_RESULT.unlink(missing_ok=True)
+    UPDATE_SHOWN.unlink(missing_ok=True)
     if WINDOWS:
         command = [
             "powershell",
@@ -5343,8 +5355,8 @@ def update_suite():
     else:
         command = ["bash", str(Path(src["repo"]) / "linux/install.sh"), "--from-tray"]
     start_guarded(before, command, swap)
-    what = ([f"{behind} new HTPC Suite change{'s' if behind != 1 else ''}"] if behind else []) + list(newer.values())
-    print(f"Installing {' and '.join(what)}, and HTPC Suite restarts in a moment")
+    what = ([f"{behind} change{'s' if behind != 1 else ''} to HTPC Suite"] if behind else []) + list(newer.values())
+    print(f"Installing {' and '.join(what)}. {INSTALLER_STARTED}")
     return True
 
 
@@ -5352,9 +5364,10 @@ def update_suite():
 def update(keys=None, confirmed=False):
     problems = []
     components = [BY_KEY[k] for k in keys if k in BY_KEY] if keys else None
+    show_step("Checking your programs for updates")
     kinds, needs = kinds_outdated(components), needs_outdated(components)
     newer = newer_packages() if needs else set()
-    for key in sorted(kinds | needs):
+    for n, key in enumerate(sorted(kinds | needs), 1):
         if update_cancelled():
             print("Stopped before the next part")
             break
@@ -5365,6 +5378,7 @@ def update(keys=None, confirmed=False):
                 "Update it from HTPC Suite on the desktop."
             )
             continue
+        show_step(f"Updating {c.name} ({n} of {len(kinds | needs)})")
         try:
             with restart.restarting(restart_targets(c, key in kinds, newer if key in needs else ())):
                 if key in needs:

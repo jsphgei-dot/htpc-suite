@@ -32,7 +32,7 @@ RUNTIME_PY=3.14.10
 RUNTIME_BUILD=20261110
 RUNTIME_SHA256=c2ff2e97422f5d3896a16e0317fd212ba977bbf2688d93a6f7a03d817506bd30
 RUNTIME_URL=https://github.com/astral-sh/python-build-standalone/releases/download/$RUNTIME_BUILD/cpython-$RUNTIME_PY+$RUNTIME_BUILD-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz
-RUNTIME_CHECK='import tomllib, ctypes, tkinter, PySide6.QtWidgets, PySide6.QtNetwork, evdev'
+RUNTIME_CHECK='import tomllib, ctypes, PySide6.QtWidgets, PySide6.QtNetwork, evdev'
 
 usage() {
     cat <<EOF
@@ -532,14 +532,14 @@ install_suite() {
     old=$(cat "$SHARE/.installed" 2>/dev/null || true)
     new=$(git -C "$here" describe --always --dirty 2>/dev/null || cat "$here/../VERSION" 2>/dev/null || echo unknown)
     if [ "$first" = 1 ]; then
-        say "Installing the htpc suite ($new)"
+        say "Installing HTPC Suite ($new)"
     else
-        say "Updating the htpc suite (${old:-unknown} to $new)"
+        say "Updating HTPC Suite (${old:-unknown} to $new)"
     fi
     if [ "$from_tray" = 0 ]; then sudo -v; fi
     mkdir -p "$SHARE"
 
-    say "Checking dependencies"
+    say "Checking the programs HTPC Suite needs"
     command -v python3 >/dev/null || die "python3 is missing"
     python3 -c 'import tomllib' 2>/dev/null || die "python3 is older than 3.11"
     if [ "$from_tray" = 0 ]; then install_packages; fi
@@ -550,7 +550,7 @@ install_suite() {
         "$python" -c 'import evdev' 2>/dev/null || warn "python3-evdev is missing, so L3 + R3 close will not run"
     fi
 
-    say "Staging the opt in parts"
+    say "Copying files"
     # Settings staged before the suite kept a copy to merge against, so the refresh can merge into files people changed
     local part
     for part in emulator-settings window-rules; do
@@ -565,7 +565,7 @@ install_suite() {
     local units_before
     units_before=$(unit_digests)
 
-    say "Installing L3 + R3 close and the ROM link timer (off until turned on)"
+    say "Copying L3 + R3 close and the game links"
     put "$here/bin/l3r3-quit.py" "$BIN/l3r3-quit.py" 0755
     put "$here/bin/htpc-emu" "$BIN/htpc-emu" 0755
     put "$here/bin/htpc-couch.sh" "$BIN/htpc-couch.sh" 0644
@@ -575,7 +575,7 @@ install_suite() {
         put "$here/systemd-user/$u" "$USER_UNITS/$u" 0644
     done
 
-    say "Installing the HTPC Suite tray app and commands"
+    say "Copying the HTPC Suite app"
     for f in "${SUITE_PY[@]}" CHANGELOG.md release-signers release-pins touch-games.txt; do install -D -m 0644 "$shared/suite/$f" "$SHARE/$f"; done
     # Removes the files of the old .cia installer
     rm -f "$SHARE/title_install.py" "$SHARE/title-install.pid"
@@ -590,13 +590,17 @@ install_suite() {
         install_system_files
         system_digest > "$SHARE/system.sha256"
     elif system_digest | cmp -s - "$SHARE/system.sha256"; then
-        say "System files are unchanged"
+        say "System files are up to date"
     else
         if [ ! -x "$BIN/htpc-suite-askpass" ] && stale_password_agent; then
             say "Restart the PC to install the changed system files, since the password dialog runs on libraries an upgrade replaced"
             exit "$EXIT_RESTART_FIRST"
         fi
-        say "Installing changed system files (asks for your password)"
+        if [ -x "$BIN/htpc-suite-askpass" ] && sudo -n true 2>/dev/null; then
+            say "Updating system files"
+        else
+            say "Updating system files. Enter your password when asked"
+        fi
         local code=0
         if [ -x "$BIN/htpc-suite-askpass" ]; then
             # Sudo exits 1 for a canceled or wrong password as well as a failed step, so the password is checked first
@@ -624,7 +628,7 @@ install_suite() {
         system_digest > "$SHARE/system.sha256"
     fi
 
-    say "Refreshing the parts that are turned on"
+    say "Updating the parts you use"
     "$BIN/htpc-suite" --refresh-files
     # After the refresh, since it also brings new unit files for parts that are on
     systemctl --user daemon-reload
@@ -684,7 +688,7 @@ install_suite() {
     fi
 
     if stop_tray_app; then
-        say "Restarting the running tray app"
+        say "Restarting HTPC Suite"
     fi
     if [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]; then
         start_tray
