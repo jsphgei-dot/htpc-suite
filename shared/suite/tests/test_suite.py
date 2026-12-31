@@ -7251,6 +7251,21 @@ class SaveSync(unittest.TestCase):
             self.on("laptop", self.ss.run_locked, 0, 15)
         self.assertTrue(json.loads((self.tmp / "progress.json").read_text())["done"])
 
+    # The progress file is written as each emulator's saves start and once after the last
+    def test_a_sync_writes_where_it_is_at_each_emulator_however_quick(self):
+        self.save("laptop", "Kart.sav", "lap 1")
+        steps, real = [], self.ss.write_json
+
+        def write(path, data):
+            if Path(path).name == "progress.json" and "step" in data and not data.get("done"):
+                steps.append((data["step"], data["steps"]))
+            real(path, data)
+
+        with self.notices(), mock.patch.object(self.ss, "write_json", write), mock.patch.object(self.ss, "PROGRESS_WRITE_SECONDS", 3600):
+            self.on("laptop", self.ss.run_locked, 0, 15)
+        every = steps[0][1]
+        self.assertEqual(steps, [(n, every) for n in range(1, every + 2)])
+
     def test_a_game_started_before_its_saves_were_checked_is_told_and_listed_until_a_sync_checks_it(self):
         told = []
         on = self.tmp / "on"
@@ -12223,6 +12238,11 @@ class TaskProgress(unittest.TestCase):
         write = self.common.write_json
         write(self.gui.save_sync.PROGRESS, {"pid": os.getpid(), "checked": 1, "total": 10})
         self.assertEqual(self.gui.running_work({"saves": 1}), ("Syncing saves", 10))
+        write(self.gui.save_sync.PROGRESS, {"pid": os.getpid(), "checked": 5, "total": 10, "step": 3, "steps": 4})
+        self.assertEqual(self.percent(), 62.5)
+        write(self.gui.save_sync.PROGRESS, {"pid": os.getpid(), "checked": 0, "total": 10, "step": 5, "steps": 4})
+        self.assertEqual(self.percent(), 100)
+        write(self.gui.save_sync.PROGRESS, {"pid": os.getpid(), "checked": 1, "total": 10})
         games = [{"game": "Melee.iso", "copying": True, "done": 1, "total": 5}, {"game": "Kept.iso", "copying": True, "done": 5, "total": 5}]
         write(self.gui.rom_stream.STATUS, {"games": games, "time": time.time()})
         self.assertEqual(self.gui.running_work(), ("Downloading Melee", 20))

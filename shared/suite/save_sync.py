@@ -773,11 +773,14 @@ def sync_account(acct, sets, online, report, label="", files=None, full=True):
         # Every set's share folder is listed at once, before any is synced
         sets = list(sets)
         listed = [None] * len(sets) if files else each(lambda s: shared_saves(acct, s[0]), sets)
-        for (name, root, include, exclude), shared in zip(sets, listed):
+        for n, ((name, root, include, exclude), shared) in enumerate(zip(sets, listed), 1):
+            # Writes the progress as each emulator's saves start, whenever the last write was
+            progress(force=True, step=n, steps=len(sets), checked=0)
             sync_set(acct, state, name, Path(root), include, exclude, when, report, label, shared, files and files.get(name, []), save)
             if not files and "*" not in state["synced"] and name not in state["synced"]:
                 state["synced"].append(name)
             save()
+        progress(force=True, step=len(sets) + 1, checked=0)
         if full:
             state["synced"] = ["*"]
         state["pending"] = False

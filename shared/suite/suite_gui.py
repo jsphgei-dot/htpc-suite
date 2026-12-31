@@ -1337,8 +1337,10 @@ def running_work(busy=()):
         return f"Downloading {names}", 100 * sum(g["done"] for g in copies) / sum(g["total"] for g in copies)
     sync = save_sync.read_json(save_sync.PROGRESS)
     if sync and not sync.get("done") and save_sync.pid_alive(sync.get("pid", 0)):
-        total = sync.get("total") or 0
-        return "Syncing saves", 100 * (sync.get("checked") or 0) / total if total else None
+        # Each emulator's saves are one step, counted from the first file again
+        total, steps = sync.get("total") or 0, sync.get("steps") or 1
+        share = (sync.get("checked") or 0) / total if total else 0
+        return "Syncing saves", min(100, 100 * (sync.get("step", 1) - 1 + share) / steps) or None
     return None
 
 
