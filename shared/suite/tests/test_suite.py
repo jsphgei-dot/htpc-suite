@@ -2097,6 +2097,24 @@ class FlatpakOverrides(unittest.TestCase):
             with mock.patch.object(suite_core.Steam, "outdated", return_value={"steam"}):
                 self.assertIn("Flatpak", suite_core.existing_change(steam, "update"))
 
+    def test_a_programs_settings_go_below_its_buttons(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        import suite_core as core
+        import suite_gui as gui
+
+        app = gui.QApplication.instance() or gui.QApplication([])
+        row = gui.ProgramRow(core.BY_KEY["sunshine"], None)
+        row.show_state(True, False)
+        row.resize(row.sizeHint())
+        row.show()
+        app.processEvents()
+        setting, buttons = row.extras[0], row.trash.parentWidget()
+        self.assertGreaterEqual(setting.geometry().top(), buttons.geometry().bottom())
+        # Beside each other their widths would add up
+        self.assertEqual(row.minimumSizeHint().width(), max(setting.minimumSizeHint().width(), buttons.minimumSizeHint().width()))
+        row.deleteLater()
+        app.sendPostedEvents(None, gui.QEvent.Type.DeferredDelete)
+
     def test_a_program_the_suite_did_not_install_cannot_be_uninstalled(self):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         import suite_core as core

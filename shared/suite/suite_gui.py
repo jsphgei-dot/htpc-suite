@@ -1258,8 +1258,14 @@ class ProgramRow(QWidget):
         self.trash.setObjectName(f"{c.key}-uninstall")
         self.trash.setIcon(fades_when_off(QIcon.fromTheme("user-trash", QApplication.style().standardIcon(QStyle.StandardPixmap.SP_TrashIcon))))
         self.trash.clicked.connect(lambda: on_toggle(c, False))
-        layout, text, _ = text_beside(self, c)
-        # Settings under the program that show while it's installed
+        # Settings under the program go below its name and buttons, where they have the row's whole width
+        rows = QVBoxLayout(self)
+        rows.setContentsMargins(0, 0, 0, 0)
+        rows.setSpacing(0)
+        top = QWidget()
+        rows.addWidget(top)
+        layout, _, _ = text_beside(top, c)
+        # They show while it's installed
         self.extras = []
         if c.key == "sunshine":
             self.virtual = QCheckBox("Use a virtual screen when this PC has one screen")
@@ -1276,7 +1282,7 @@ class ProgramRow(QWidget):
             self.virtual_done.finished.connect(self.virtual_screen_done)
             holder = with_details(self.virtual, "Virtual screen", details)
             self.extras.append(holder)
-            text.addWidget(holder)
+            rows.addWidget(holder, 0, Qt.AlignmentFlag.AlignLeft)
             self.show_virtual_screen()
         layout.addWidget(self.button)
         layout.addWidget(self.trash)

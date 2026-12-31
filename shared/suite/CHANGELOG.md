@@ -38,6 +38,7 @@ In testing on the `nightly` branch. The date and commit are added when it's rele
 
 ### Fixed
 
+* **Programs page at the largest text size.** With Sunshine installed, the page in HTPC Settings no longer runs past the right edge.
 * **Updates end when they're done.** The update window could wait 45 seconds after HTPC Suite was updated and then say everything was already up to date. It now shows the real result as soon as the update ends.
 * **Games fill the TV on Windows.** An emulator's own full screen option sometimes did nothing until Steam was restarted, which left the game in a window. HTPC Suite now puts the game in full screen itself if it's still in a window about 5 seconds after it opens.
 * **No black dashes in Switchfin videos.** On some PCs, such as ones with 10th generation Intel graphics, changing the video quality could leave rows of black and colored dashes in the picture until Switchfin was restarted. The suite now installs its own patched Switchfin in place of the original, and your sign in and settings stay.
