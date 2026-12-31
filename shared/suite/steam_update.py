@@ -29,7 +29,7 @@ UNKNOWN = "Couldn't tell how the update of HTPC Suite went. Open HTPC Suite on t
 VERSIONS = "Updating HTPC Suite ("
 STEP = re.compile(r"^Updating .+ \((\d+) of (\d+)\)$")
 INSTALL_LIMIT = 15 * 60
-CLOSE_AFTER = 20
+CLOSE_AFTER = 5
 # A failure stays up long enough to be read from the couch
 FAILED_CLOSE_AFTER = 5 * 60
 GOOD = ("Updates installed", UP_TO_DATE, "HTPC Suite updated", CANCELLED)
