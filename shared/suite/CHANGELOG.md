@@ -17,6 +17,7 @@ In testing on the `nightly` branch. The date and commit are added when it's rele
 * **Save this PC's setup.** `htpc-suite --save-profile` writes the parts you have on, their details and your choices as a setup profile, so a reinstall or a new PC sets itself up the same way. The shared folder's password isn't readable once it's saved, so you add it to `credentials.toml` yourself.
 * **Shared game list.** All your PCs now follow one list of games on the shared folder, with the same titles and art. **Update shared game list**, under **Steam game shortcuts**, finds every game and save there in about 10 seconds. Run it on one PC after you add, replace or delete games.
 * **3DS games in `.cia` files.** Games that are only `.cia` files on the shared folder now start straight from it and are added to Steam, with nothing to install. Before, you had to install each one in Azahar yourself. Encrypted files are named and left out, since Azahar can't run them. Updates and DLC still have to be installed.
+* **A progress bar in the bottom row.** The HTPC Suite window and HTPC Settings now have a small bar that fills during downloads, updates, shortcut and art changes, game copies and save sync. It moves back and forth when a task can't tell how much is left, and stays empty when nothing runs.
 
 ### Changed
 

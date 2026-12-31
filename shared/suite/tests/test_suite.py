@@ -2967,7 +2967,7 @@ class SteamGames(unittest.TestCase):
             mock.patch.object(steam_games, "api_key", return_value="k"),
             mock.patch.object(steam_games, "resolve", return_value={7: 99}),
             mock.patch.object(steam_games, "art_url", return_value=(5, "https://x/a.png")),
-            mock.patch.object(steam_games, "download", side_effect=lambda url, dest, timeout: touch(dest, "art")),
+            mock.patch.object(steam_games, "download", side_effect=lambda url, dest, timeout, report: touch(dest, "art")),
             mock.patch.object(steam_games, "add_new_games", return_value=[]),
             mock.patch.object(steam_games, "steam_running", return_value=False),
         ):
@@ -7242,10 +7242,14 @@ class SaveSync(unittest.TestCase):
             self.assertEqual(listed["games"]["kart.nds"]["files"], 1)
             self.on("laptop", self.ss.run_locked, 0, 15)
             self.assertEqual(self.unsynced()["games"], {})
-        # With notices off nothing is written for the tray
+        # With notices off the progress bar still gets its numbers, and no reminder is recorded
         (self.tmp / "progress.json").unlink()
-        self.on("laptop", self.ss.run_locked, 0, 15)
-        self.assertFalse((self.tmp / "progress.json").exists())
+        with (
+            mock.patch.multiple(self.ss, NOTICES_ON=self.tmp / "off", PROGRESS=self.tmp / "progress.json"),
+            mock.patch.object(self.ss, "record_unsynced", side_effect=AssertionError("recorded")),
+        ):
+            self.on("laptop", self.ss.run_locked, 0, 15)
+        self.assertTrue(json.loads((self.tmp / "progress.json").read_text())["done"])
 
     def test_a_game_started_before_its_saves_were_checked_is_told_and_listed_until_a_sync_checks_it(self):
         told = []
@@ -7272,6 +7276,7 @@ class SaveSync(unittest.TestCase):
         started = []
         proc = mock.Mock()
         with (
+            self.notices(),
             mock.patch.object(self.ss, "_progress", {}),
             mock.patch.object(self.ss, "WINDOWS", False),
             mock.patch.object(self.ss.shutil, "which", return_value="/usr/bin/systemd-inhibit"),
@@ -7285,7 +7290,7 @@ class SaveSync(unittest.TestCase):
         self.assertIn("--what=shutdown:sleep", started[0])
         proc.terminate.assert_called_once()
         # Without notices nothing waits
-        with mock.patch.object(self.ss.subprocess, "Popen", side_effect=AssertionError("inhibited")):
+        with mock.patch.object(self.ss, "_progress", {}), mock.patch.object(self.ss.subprocess, "Popen", side_effect=AssertionError("inhibited")):
             self.ss.hold_shutdown()
 
     def test_an_entry_keeps_the_newest_files_up_to_its_limit(self):
@@ -9381,7 +9386,7 @@ class SettingsTv(unittest.TestCase):
         parts = tv.QWidget()
         parts.status, parts.checklist = tv.QLabel(), tv.QLabel()
         parts.add_games, parts.remove_games, parts.save_conflicts = tv.QPushButton("Add"), tv.QPushButton("Remove"), tv.QPushButton("Saves")
-        parts.bad_files = tv.QPushButton("Files")
+        parts.bad_files, parts.progress = tv.QPushButton("Files"), suite_gui.TaskBar()
         parts.update_button, parts.update_everything = tv.QPushButton(), mock.Mock()
         parts.probe, parts.states = suite_gui.Probe(), {}
         parts.channel, parts.pause = tv.QComboBox(), tv.QCheckBox("Pause")
@@ -12134,6 +12139,109 @@ class X11Relay(unittest.TestCase):
         time.sleep(0.5)
         clients[1].sendall(b"ping")
         self.assertEqual(clients[1].recv(16), b"re:ping")
+
+
+class TaskProgress(unittest.TestCase):
+    def setUp(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        import suite_common
+        import suite_gui
+
+        self.common, self.gui = suite_common, suite_gui
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        for module, name, value in (
+            (suite_common, "TASKS", self.tmp / "progress"),
+            (suite_common, "TASK_WRITE_SECONDS", 0),
+            (suite_gui.rom_stream, "STATUS", self.tmp / "stream.json"),
+            (suite_gui.save_sync, "PROGRESS", self.tmp / "sync.json"),
+        ):
+            patcher = mock.patch.object(module, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        suite_common.task_done()
+        self.addCleanup(suite_common.task_done)
+
+    def percent(self, busy=()):
+        return (self.gui.running_work(busy) or (None, "nothing"))[1]
+
+    def test_a_download_fills_the_bar_and_empties_it_at_the_end(self):
+        seen = []
+
+        class Reply(io.BytesIO):
+            length = 1 << 20
+
+            def read(reply, n=-1):
+                seen.append(self.percent())
+                return super().read(n)
+
+        data = b"x" * (1 << 20)
+        with mock.patch.object(self.common.urllib.request, "urlopen", lambda *a, **k: Reply(data)):
+            self.common.download("https://example.com/a", self.tmp / "a")
+            self.assertEqual(seen, ["nothing", 25, 50, 75, 100])
+            self.assertEqual((self.tmp / "a").read_bytes(), data)
+            self.assertEqual(self.percent(), "nothing")
+            seen.clear()
+            self.common.download("https://example.com/b", self.tmp / "b", report=False)
+            self.assertEqual(set(seen), {"nothing"})
+
+    def test_a_download_without_a_size_still_arrives(self):
+        with mock.patch.object(self.common.urllib.request, "urlopen", lambda *a, **k: io.BytesIO(b"abc")):
+            self.common.download("https://example.com/a", self.tmp / "a")
+        self.assertEqual((self.tmp / "a").read_bytes(), b"abc")
+        self.assertEqual(self.percent(), "nothing")
+
+    def test_progress_inside_a_step_fills_only_its_share(self):
+        self.common.task_step(1, 4)
+        self.assertIsNone(self.percent())
+        self.common.task_step(2, 4)
+        self.assertEqual(self.percent(), 25)
+        self.common.task_progress(1, 2)
+        self.assertEqual(self.percent(), 37.5)
+
+    def test_the_bar_empties_when_shortcut_writes_end_or_fail(self):
+        import steam_games
+
+        def write(*args):
+            self.common.task_step(1, 2)
+            self.assertIsNone(self.percent())
+            raise RuntimeError("Steam is open")
+
+        with mock.patch.object(steam_games, "apply_all", write), self.assertRaises(RuntimeError):
+            steam_games.apply("m")
+        self.assertEqual(self.percent(), "nothing")
+        self.assertEqual(self.common._task["steps"], 0)
+
+    def test_a_task_that_died_leaves_no_progress(self):
+        self.common.TASKS.mkdir()
+        (self.common.TASKS / "123.json").write_text('{"percent": 40}')
+        with mock.patch.object(self.gui.save_sync, "pid_alive", return_value=False):
+            self.assertEqual(self.percent(), "nothing")
+        self.assertEqual(list(self.common.TASKS.iterdir()), [])
+
+    def test_tasks_come_before_game_copies_and_those_before_save_sync(self):
+        write = self.common.write_json
+        write(self.gui.save_sync.PROGRESS, {"pid": os.getpid(), "checked": 1, "total": 10})
+        self.assertEqual(self.gui.running_work({"saves": 1}), ("Syncing saves", 10))
+        games = [{"game": "Melee.iso", "copying": True, "done": 1, "total": 5}, {"game": "Kept.iso", "copying": True, "done": 5, "total": 5}]
+        write(self.gui.rom_stream.STATUS, {"games": games, "time": time.time()})
+        self.assertEqual(self.gui.running_work(), ("Downloading Melee", 20))
+        self.assertIsNone(self.percent({"cemu": 1}))
+        write(self.gui.rom_stream.STATUS, {"games": games, "time": time.time() - 60})
+        write(self.gui.save_sync.PROGRESS, {"pid": os.getpid(), "checked": 1, "total": 10, "done": 1})
+        self.assertEqual(self.percent(), "nothing")
+
+    def test_the_bar_stays_empty_fills_and_moves(self):
+        self.app = self.gui.QApplication.instance() or self.gui.QApplication([])
+        bar = self.gui.TaskBar()
+        self.addCleanup(bar.deleteLater)
+        self.assertEqual((bar.value(), bar.maximum(), bar.accessibleDescription()), (0, 100, "Nothing is running"))
+        bar.show_work(("Syncing saves", 41.6))
+        self.assertEqual((bar.value(), bar.accessibleDescription()), (42, "Syncing saves: 42%"))
+        bar.show_work(("Syncing saves", None))
+        self.assertEqual(bar.maximum(), 0)
+        bar.show_work(None)
+        self.assertEqual((bar.value(), bar.maximum()), (0, 100))
 
 
 class SyncNotices(unittest.TestCase):

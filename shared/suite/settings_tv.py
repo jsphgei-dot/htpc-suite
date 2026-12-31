@@ -220,6 +220,7 @@ def style_sheet(scale, theme):
     QScrollBar::handle:vertical {{ background: {t["off"]}; border-radius: {px(5)}; min-height: {px(40)}; }}
     QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; }}
     QProgressBar {{ background: {t["list"]}; border: 1px solid {t["line"]}; border-radius: {px(5)}; max-height: {px(10)}; }}
+    QProgressBar#task-progress {{ border-color: {t["disabled"]}; }}
     QProgressBar::chunk {{ background: {t["accent"]}; border-radius: {px(4)}; }}
     QToolTip {{ background: {t["sidebar"]}; color: {t["text"]}; border: 1px solid {t["line"]}; }}
     """
@@ -539,6 +540,10 @@ class Shell(QWidget):
         hints.setObjectName("hints")
         hints.setAccessibleName("A selects, B goes back, and the shoulder buttons change the page")
         bar.addWidget(self.help, 1)
+        bar.addSpacing(30)
+        parts.progress.setStyleSheet("")
+        parts.progress.setFixedWidth(220)
+        bar.addWidget(parts.progress)
         bar.addSpacing(30)
         bar.addWidget(hints)
         layout = QVBoxLayout(self)

@@ -39,6 +39,9 @@ from suite_common import (
     installed_flatpaks,
     read_json,
     read_link,
+    task_done,
+    task_progress,
+    task_step,
     toml_string,
     which,
     write_json,
@@ -723,7 +726,7 @@ def place_art(account, grid, appid, w, record, key, lock=None):
 
             def fill(to, url=url):
                 with outside(lock):
-                    download(url, to, timeout=60)
+                    download(url, to, timeout=60, report=False)
 
         replaced = swap_art(account, grid, stem, present, dest, fill, placed.get(kind, {}))
         placed[kind] = dict(pin, id=art_id, file=dest.name, replaced=replaced)
@@ -1190,6 +1193,13 @@ def write_text_vdf(path, data):
 # With only, just those shortcuts are written and given art, except in accounts new here, which get every one
 # A shortcut someone deleted in Steam isn't written again until they ask for it with put_back
 def apply(manifest, art=True, only=None):
+    try:
+        apply_all(manifest, art, only)
+    finally:
+        task_done()
+
+
+def apply_all(manifest, art, only):
     if not accounts():
         waiting = [w["fields"]["appname"] for w in wanted(load_manifest(manifest)).values()]
         write_json(PENDING, {"games": waiting})
@@ -1215,7 +1225,9 @@ def apply(manifest, art=True, only=None):
     record = read_json(RECORD)
     lost, written = [], set()
     with SteamClosed() as steam:
-        for account in accounts():
+        every = accounts()
+        for n, account in enumerate(every, 1):
+            task_step(n, len(every))
             path, shortcuts = read_shortcuts(account)
             if move_to_local_ids(account, shortcuts, want, record):
                 write_shortcuts(path, shortcuts)
@@ -1308,10 +1320,11 @@ def place_everything(account, todo, record, key, art, steam):
     # An account new here takes the other accounts' art even when SteamGridDB isn't asked
     if art or account.name not in record.get("art", {}):
         lock = threading.Lock()
+        finished = 0
 
         # Four games at a time, which SteamGridDB allows
         def one(item):
-            nonlocal key
+            nonlocal key, finished
             n, (appid, w) = item
             with lock:
                 print(f"Art {n} of {len(todo)}: {w['fields']['appname']}")
@@ -1325,6 +1338,8 @@ def place_everything(account, todo, record, key, art, steam):
                         place_art(account, grid, appid, w, record, key, lock)
                 except OSError as e:
                     print(f"  art for {w['fields']['appname']} failed: {e}")
+                finished += 1
+                task_progress(finished, len(todo))
 
         each(one, enumerate(todo.items(), 1), most=4)
     steam.close()

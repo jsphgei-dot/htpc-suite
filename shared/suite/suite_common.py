@@ -1,4 +1,5 @@
 # Paths and small helpers shared by the suite modules on Linux and Windows
+import atexit
 import errno
 import json
 import os
@@ -108,13 +109,60 @@ def fetch_json(url, timeout=30, headers=None):
         return json.load(r)
 
 
-def download(url, dest, mode=None, timeout=300):
+# How far each running task is, one file per process, for the bar at the bottom of the suite's windows
+TASKS = SHARE / "progress"
+TASK_WRITE_SECONDS = 0.25
+_task = {"step": 1, "steps": 0, "written": 0.0}
+
+
+# Work made of steps calls this as each one starts. Progress inside a step then fills only that step's share of the bar
+def task_step(step, steps):
+    _task.update(step=step, steps=steps)
+    task_progress(0, 1, force=True)
+
+
+def task_progress(done, total, force=False):
+    if total <= 0 or not (force or time.monotonic() - _task["written"] >= TASK_WRITE_SECONDS):
+        return
+    _task["written"] = time.monotonic()
+    percent = 100 * (_task["step"] - 1 + min(done / total, 1)) / (_task["steps"] or 1)
+    path = TASKS / f"{os.getpid()}.json"
+    try:
+        TASKS.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps({"percent": round(percent, 1)}))
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+@atexit.register
+def task_done():
+    _task.update(step=1, steps=0, written=0.0)
+    try:
+        (TASKS / f"{os.getpid()}.json").unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+# With report off, a download leaves the bar to the task it is part of
+def download(url, dest, mode=None, timeout=300, report=True):
     dest = Path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_name(dest.name + ".part")
     req = urllib.request.Request(url, headers={"User-Agent": "htpc-suite"})
     with urllib.request.urlopen(req, timeout=timeout) as r, open(tmp, "wb") as f:
-        shutil.copyfileobj(r, f)
+        total, done = getattr(r, "length", None), 0
+        if not isinstance(total, int):
+            total = 0
+        while chunk := r.read(1 << 18):
+            f.write(chunk)
+            done += len(chunk)
+            if report:
+                task_progress(done, total)
+    # Inside a task made of steps the bar stays where it is until the next step
+    if report and not _task["steps"]:
+        task_done()
     if mode is not None:
         tmp.chmod(mode)
     os.replace(tmp, dest)

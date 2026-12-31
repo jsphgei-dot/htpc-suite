@@ -505,7 +505,7 @@ def note(report, kind, item):
         progress(**{kind: len(report[kind])})
 
 
-# What the sync running now has done, for the tray's notice. None while notices are off
+# What the sync running now has done, for the tray's notice and progress bar
 _progress = None
 _progress_written = 0.0
 PROGRESS_WRITE_SECONDS = 1
@@ -530,7 +530,7 @@ _inhibitor = None
 
 def hold_shutdown():
     global _inhibitor
-    if _inhibitor is not None or _progress is None or WINDOWS or not shutil.which("systemd-inhibit"):
+    if _inhibitor is not None or _progress is None or not NOTICES_ON.exists() or WINDOWS or not shutil.which("systemd-inhibit"):
         return
     why = "Copying saves to and from the shared folder"
     command = ["systemd-inhibit", "--what=shutdown:sleep", "--mode=delay", "--who=HTPC Suite", f"--why={why}", "sleep", "600"]
@@ -843,7 +843,7 @@ def sync(timeout=15, only=None, game=None, since=None):
     if changed:
         learn_game(active, game, changed)
     # Not before a game, since the game must start in time. That check marks its own game instead
-    if _progress is not None and not _progress["before_game"]:
+    if _progress is not None and NOTICES_ON.exists() and not _progress["before_game"]:
         record_unsynced(active, online, report, game, full=not only)
     others = [] if only else sorted(d.parent.name for d in (SYNC / "accounts").glob("*/stash") if d.parent.name != active)
     for acct in others:
@@ -904,9 +904,8 @@ def run_locked(wait, timeout, only=None, game=None, since=None):
         return None
     global _progress
     report = None
-    if NOTICES_ON.exists():
-        _progress = {"pid": os.getpid(), "started": time.time(), "before_game": bool(game) and since is None, "checked": 0, "total": 0}
-        progress(force=True)
+    _progress = {"pid": os.getpid(), "started": time.time(), "before_game": bool(game) and since is None, "checked": 0, "total": 0}
+    progress(force=True)
     try:
         with share_priority.Job(share_priority.SAVES, "save sync"):
             report = sync(timeout, only, game, since)

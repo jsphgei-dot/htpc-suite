@@ -47,6 +47,8 @@ from suite_common import (
     installed_flatpaks,
     read_json,
     read_link,
+    task_done,
+    task_step,
     which,
     write_json,
 )
@@ -5379,6 +5381,7 @@ def update(keys=None, confirmed=False):
             )
             continue
         show_step(f"Updating {c.name} ({n} of {len(kinds | needs)})")
+        task_step(n, len(kinds | needs))
         try:
             with restart.restarting(restart_targets(c, key in kinds, newer if key in needs else ())):
                 if key in needs:
@@ -5388,6 +5391,7 @@ def update(keys=None, confirmed=False):
             print(f"{c.name} updated")
         except (SuiteError, OSError, RuntimeError) as e:
             problems.append(f"{c.name}: {e}")
+    task_done()
     # An update may have installed a program that a part's Start menu entry names (BUG-33)
     for key in sorted(kinds | needs):
         c = BY_KEY[key]

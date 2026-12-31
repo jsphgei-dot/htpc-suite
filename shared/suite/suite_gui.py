@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
     QMenu,
     QMessageBox,
     QPlainTextEdit,
+    QProgressBar,
     QPushButton,
     QScrollArea,
     QSpinBox,
@@ -49,6 +50,7 @@ import rom_links
 import rom_stream
 import save_sync
 import steam_input_check
+import suite_common
 import suite_core as core
 import sync_notices
 from htpc_suite import APP_NAME, INSTANCE_KEY
@@ -83,6 +85,7 @@ SERVICES = ("l3r3-quit.service", "htpc-motion.service", "ds-phone-screen.service
 GAME_CHECK_MS = 2000
 # How often the sync notices look at save sync and the game downloads
 NOTICE_CHECK_MS = 2000
+PROGRESS_CHECK_MS = 500
 BANNER_MS = 30000
 XINPUT_X = 0x4000
 # A B X and Y in the XInput button mask
@@ -1312,6 +1315,63 @@ class Probe(QObject):
     finished = Signal(object)
 
 
+# What runs now as its name and percent, or None when nothing does. The percent is None when the task can't tell
+# Tasks someone started come first, then game copies, then save sync
+def running_work(busy=()):
+    percents = []
+    for path in suite_common.TASKS.glob("*.json"):
+        if path.stem.isdigit() and save_sync.pid_alive(int(path.stem)):
+            percents.append(save_sync.read_json(path).get("percent") or 0)
+        else:
+            path.unlink(missing_ok=True)
+    if percents:
+        percent = sum(percents) / len(percents)
+        return "Working on your changes", percent or None
+    if any(not key.startswith("saves") for key in busy):
+        return "Working on your changes", None
+    stream = rom_stream.read_json(rom_stream.STATUS)
+    copies = [g for g in stream.get("games", []) if g.get("copying") and g.get("done", 0) < g.get("total", 0)]
+    # The copy service writes its status every 2 s, so an old one belongs to a service that stopped
+    if copies and time.time() - stream.get("time", 0) <= 30:
+        names = ", ".join(sync_notices.game_name(g["game"]) for g in copies[:3])
+        return f"Downloading {names}", 100 * sum(g["done"] for g in copies) / sum(g["total"] for g in copies)
+    sync = save_sync.read_json(save_sync.PROGRESS)
+    if sync and not sync.get("done") and save_sync.pid_alive(sync.get("pid", 0)):
+        total = sync.get("total") or 0
+        return "Syncing saves", 100 * (sync.get("checked") or 0) / total if total else None
+    return None
+
+
+# The thin bar in the bottom row. It stays there empty, fills with known progress, and moves when a task can't tell
+class TaskBar(QProgressBar):
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("task-progress")
+        self.setAccessibleName("Progress")
+        self.setTextVisible(False)
+        self.setFixedHeight(8)
+        self.setMinimumWidth(60)
+        # Some desktop styles draw a moving bar as a full one, so it brings its own look in the desktop's colors
+        self.setStyleSheet(
+            "QProgressBar { background: palette(base); border: 1px solid palette(mid); border-radius: 4px; }"
+            "QProgressBar::chunk { background: palette(highlight); border-radius: 3px; }"
+        )
+        self.show_work(None)
+
+    def show_work(self, work):
+        name, percent = work or ("", 0)
+        # A range of nothing is how Qt shows a bar that moves without a value
+        top = 0 if percent is None else 100
+        if self.maximum() != top:
+            self.setRange(0, top)
+        if top:
+            self.setValue(round(percent))
+        text = "Nothing is running" if not work else name if percent is None else f"{name}: {percent:.0f}%"
+        if self.toolTip() != tip(text):
+            self.setToolTip(tip(text))
+            self.setAccessibleDescription(text)
+
+
 class Window(QWidget):
     def __init__(self, tray_available):
         super().__init__()
@@ -1335,6 +1395,10 @@ class Window(QWidget):
         self.rows["steam-games"].list_games.clicked.connect(self.update_game_list)
         self.status = QLabel()
         self.status.setWordWrap(True)
+        self.progress = TaskBar()
+        self.progress_timer = QTimer(self)
+        self.progress_timer.timeout.connect(self.check_progress)
+        self.progress_timer.start(PROGRESS_CHECK_MS)
         self.add_games = QPushButton()
         self.add_games.setObjectName("add-new-games")
         self.add_games.setToolTip(tip("Steam restarts while the shortcuts are added"))
@@ -1445,7 +1509,12 @@ class Window(QWidget):
             buttons = QHBoxLayout()
             for w in left:
                 buttons.addWidget(w)
-            buttons.addStretch()
+            if right:
+                buttons.addSpacing(8)
+                buttons.addWidget(self.progress, 1)
+                buttons.addSpacing(8)
+            else:
+                buttons.addStretch()
             for w in right:
                 buttons.addWidget(w)
             layout.addLayout(buttons)
@@ -1516,6 +1585,11 @@ class Window(QWidget):
         lines = text.splitlines()
         self.status.setText("\n".join(lines[-STATUS_LINES:]))
         self.status.setToolTip(tip(text) if len(lines) > STATUS_LINES else "")
+
+    # Fills the bar for whatever runs now, started here or by the tray app, a service or HTPC Settings
+    def check_progress(self):
+        if self.progress.isVisible():
+            self.progress.show_work(running_work(self.busy))
 
     # Shows the button for games the ROM link timer found while Steam was open
     # and how an update the tray started went, since the installer restarts the tray before it finishes
