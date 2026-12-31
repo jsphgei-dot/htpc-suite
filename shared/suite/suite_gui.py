@@ -1230,6 +1230,22 @@ class ScriptRow(QWidget):
             self.on_toggle(self.c, True, {})
 
 
+# The icon with a see through version for a button that's off, which reads as off on light and dark backgrounds alike
+def fades_when_off(icon):
+    out = QIcon(icon)
+    for size in (16, 22, 32, 48, 64):
+        full = icon.pixmap(size, size)
+        faded = QPixmap(full.size())
+        faded.setDevicePixelRatio(full.devicePixelRatio())
+        faded.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(faded)
+        painter.setOpacity(0.3)
+        painter.drawPixmap(0, 0, full)
+        painter.end()
+        out.addPixmap(faded, QIcon.Mode.Disabled)
+    return out
+
+
 class ProgramRow(QWidget):
     def __init__(self, c, on_toggle):
         super().__init__()
@@ -1240,8 +1256,7 @@ class ProgramRow(QWidget):
         self.button.clicked.connect(lambda: on_toggle(c, True))
         self.trash = QToolButton()
         self.trash.setObjectName(f"{c.key}-uninstall")
-        self.trash.setIcon(QIcon.fromTheme("user-trash", QApplication.style().standardIcon(QStyle.StandardPixmap.SP_TrashIcon)))
-        self.trash.setToolTip(f"Uninstall {c.name}")
+        self.trash.setIcon(fades_when_off(QIcon.fromTheme("user-trash", QApplication.style().standardIcon(QStyle.StandardPixmap.SP_TrashIcon))))
         self.trash.clicked.connect(lambda: on_toggle(c, False))
         layout, text, _ = text_beside(self, c)
         # Settings under the program that show while it's installed
@@ -1303,6 +1318,9 @@ class ProgramRow(QWidget):
             self.button.setText(("Update" if behind else "Installed") if installed else "Install")
         self.button.setEnabled((behind or not installed) and not busy)
         self.trash.setVisible(installed and not busy)
+        ours = not core.not_ours(self.c)
+        self.trash.setEnabled(ours)
+        self.trash.setToolTip(f"Uninstall {self.c.name}" if ours else "This app wasn't installed by HTPC Suite")
 
     # A program waits while another one installs, and its button says so until its turn comes
     def show_turn(self, enable, waiting):

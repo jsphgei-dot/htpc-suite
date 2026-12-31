@@ -2089,9 +2089,6 @@ class FlatpakOverrides(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp())
         pcsx2, steam = suite_core.BY_KEY["pcsx2"], suite_core.BY_KEY["steam"]
         with mock.patch.object(suite_core, "LEDGER", tmp / "ledger.json"):
-            # The suite only ever removes its own Flatpak copy on Linux
-            if sys.platform == "win32":
-                self.assertIn("installed before HTPC Suite", suite_core.existing_change(pcsx2, "disable"))
             for key in ("rom-share", "rom-links", "steam-games", "rom-stream"):
                 self.assertTrue(suite_core.existing_change(suite_core.BY_KEY[key], "disable"))
                 self.assertIsNone(suite_core.existing_change(suite_core.BY_KEY[key], "enable"))
@@ -2099,6 +2096,41 @@ class FlatpakOverrides(unittest.TestCase):
             self.assertIsNone(suite_core.existing_change(pcsx2, "disable"))
             with mock.patch.object(suite_core.Steam, "outdated", return_value={"steam"}):
                 self.assertIn("Flatpak", suite_core.existing_change(steam, "update"))
+
+    def test_a_program_the_suite_did_not_install_cannot_be_uninstalled(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        import suite_core as core
+        import suite_gui as gui
+
+        app = gui.QApplication.instance() or gui.QApplication([])
+        steam, sunshine, pcsx2 = (core.BY_KEY[k] for k in ("steam", "sunshine", "pcsx2"))
+        kind = core.KINDS[steam.spec.kind]
+        with (
+            mock.patch.object(core, "LEDGER", Path(tempfile.mkdtemp()) / "ledger.json"),
+            mock.patch.object(kind, "disable") as disable,
+            mock.patch.object(core, "is_enabled", side_effect=lambda c: not disable.called),
+            mock.patch.object(core, "remove_own_needs"),
+        ):
+            rows = {c.key: gui.ProgramRow(c, None) for c in (steam, sunshine, pcsx2)}
+            for row in rows.values():
+                row.show_state(True, False)
+                self.addCleanup(row.deleteLater)
+            self.assertFalse(rows["steam"].trash.isEnabled())
+            self.assertFalse(rows["steam"].trash.isHidden())
+            self.assertEqual(rows["steam"].trash.toolTip(), "This app wasn't installed by HTPC Suite")
+            # The suite's own copies can always go
+            self.assertTrue(rows["sunshine"].trash.isEnabled())
+            self.assertTrue(rows["pcsx2"].trash.isEnabled())
+            with self.assertRaisesRegex(core.SuiteError, "wasn't installed by HTPC Suite"):
+                core.set_state(steam, False)
+            disable.assert_not_called()
+            core.remember(steam, False)
+            rows["steam"].show_state(True, False)
+            self.assertTrue(rows["steam"].trash.isEnabled())
+            self.assertEqual(rows["steam"].trash.toolTip(), "Uninstall Steam")
+            core.set_state(steam, False)
+            disable.assert_called_once()
+        app.sendPostedEvents(None, gui.QEvent.Type.DeferredDelete)
 
     @unittest.skipIf(sys.platform == "win32", "Steam is a winget program on Windows, never a flatpak")
     def test_unconfirmed_updates_skip_programs_from_before_the_suite(self):

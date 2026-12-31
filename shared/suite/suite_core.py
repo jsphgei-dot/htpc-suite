@@ -821,9 +821,12 @@ class Kind:
     # What an action would change about a program or files that were on this PC before HTPC Suite, or None
     @staticmethod
     def change(c, action):
-        if action == "disable" and c.program and existed_before(c):
-            return f"{c.name} was installed before HTPC Suite. Uninstalling it removes it from this PC for every app that uses it."
         return None
+
+    # Whether the program on this PC is someone's own, which the suite never uninstalls
+    @staticmethod
+    def not_ours(c):
+        return c.program and existed_before(c)
 
 
 def existed_before(c):
@@ -837,6 +840,10 @@ SHARE_SETUP_LOSS = {
     "steam-games": "This removes the suite's game shortcuts from Steam, so your shared games no longer show up in your library.",
     "rom-stream": "Games play straight from the shared folder again, so a dropped network stops a game, and copied games are no longer kept.",
 }
+
+
+def not_ours(c):
+    return KINDS[c.spec.kind].not_ours(c)
 
 
 def existing_change(c, action):
@@ -919,6 +926,8 @@ def set_state(c, enable, params=None, before=None):
     before = is_enabled(c) if before is None else before
     if before == enable and not (enable and params):
         return
+    if not enable and not_ours(c):
+        raise SuiteError("it wasn't installed by HTPC Suite, so uninstall it the way you installed it")
     remember(c, before)
     kind = KINDS[c.spec.kind]
     with logged_change(c, enable, params):
@@ -1568,8 +1577,8 @@ class Flatpak(Package):
 
     # Only the suite's own copy is ever uninstalled, so a copy the owner has stays whatever happens here
     @staticmethod
-    def change(c, action):
-        return None
+    def not_ours(c):
+        return False
 
     @classmethod
     def update(cls, c):
@@ -2057,8 +2066,8 @@ class Release(Kind):
 
     # Switching off the suite's own copy never touches a copy the owner has, so there is nothing to warn about
     @staticmethod
-    def change(c, action):
-        return None if Release.own(c) else Kind.change(c, action)
+    def not_ours(c):
+        return not Release.own(c) and Kind.not_ours(c)
 
     @staticmethod
     def data(c):
@@ -4155,6 +4164,11 @@ class PhoneScreen(UserFiles):
 # The suite's own Sunshine, which the phone bottom screen streams with
 class SunshineOnly(Kind):
     released = True
+
+    # Only the suite's own copy counts as installed
+    @staticmethod
+    def not_ours(c):
+        return False
 
     @staticmethod
     def state(c):

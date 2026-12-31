@@ -21,6 +21,7 @@ In testing on the `nightly` branch. The date and commit are added when it's rele
 
 ### Changed
 
+* **Your own apps stay yours.** HTPC Suite no longer uninstalls a program it didn't install, such as a Steam you already had. Its trash can is gray, and pointing at it says why.
 * **No lock screen on the TV.** On Linux with KDE, **Screen stays on** now also keeps the PC from locking when it's idle or wakes from sleep, since you can't type a password with a controller. An update adds this where you turned the part on in HTPC Suite. If the part now shows as off, turn it on once. Anyone at the PC can then use your account without a password. If you turn the lock back on in System Settings, updates leave it on.
 * **The update window matches HTPC Settings.** It now has the same colors, buttons, highlight and footer, and follows your text size, high contrast and sound choices. On Linux its text was tiny and hard to read from the couch.
 * **See how far an update is.** The update window names the program it's updating and how many are left, with a progress bar and plainer descriptions of each step. When a new version of HTPC Suite is in, **What's new** shows the changes right there. The window closes 5 seconds after a finished update, and stays 5 minutes when something failed.
